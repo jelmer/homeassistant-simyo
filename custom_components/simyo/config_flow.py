@@ -17,6 +17,7 @@ from .api import (
     SimyoAuthError,
     SimyoClient,
     SimyoClientOutdatedError,
+    SimyoRateLimitError,
     SimyoUnexpectedResponseError,
 )
 from .const import CONF_DEVICE_ID, CONF_PHONE_NUMBER, DOMAIN
@@ -61,6 +62,8 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "client_update_required"
             except SimyoUnexpectedResponseError:
                 errors["base"] = "unexpected_response"
+            except SimyoRateLimitError:
+                errors["base"] = "rate_limited"
             except SimyoApiError:
                 errors["base"] = "cannot_connect"
             else:
@@ -98,6 +101,8 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "client_update_required"
             except SimyoUnexpectedResponseError:
                 errors["base"] = "unexpected_response"
+            except SimyoRateLimitError:
+                errors["base"] = "rate_limited"
             except SimyoApiError:
                 errors["base"] = "cannot_connect"
             else:
