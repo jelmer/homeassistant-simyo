@@ -7,8 +7,10 @@ and surface whichever one is present.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from math import isfinite
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -27,6 +29,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .coordinator import SimyoCoordinator
 
+_LOGGER = logging.getLogger(__name__)
+
 
 def _walk(data: Any, path: tuple[str, ...]) -> Any:
     """Walk ``data`` along ``path``; return None if any step is missing."""
@@ -39,11 +43,32 @@ def _walk(data: Any, path: tuple[str, ...]) -> Any:
     return cur
 
 
-def _first_match(data: Any, candidates: tuple[tuple[str, ...], ...]) -> Any:
+def _is_number(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return isfinite(value)
+
+
+def _first_match(
+    data: Any, candidates: tuple[tuple[str, ...], ...]
+) -> int | float | None:
+    """Return the first number found at one of the candidate paths.
+
+    Every sensor is numeric. A value of another type means the path does not
+    hold what we guessed: say so, and try the remaining paths.
+    """
     for path in candidates:
         value = _walk(data, path)
-        if value is not None:
+        if value is None:
+            continue
+        if _is_number(value):
             return value
+        # Not the value itself: it may be an account detail.
+        _LOGGER.warning(
+            "Ignoring %s at %s in the Simyo response: expected a number",
+            type(value).__name__ if not isinstance(value, float) else value,
+            ".".join(path),
+        )
     return None
 
 
