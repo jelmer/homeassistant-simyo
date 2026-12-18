@@ -1,15 +1,16 @@
 """Sensors for the Simyo integration.
 
-The structure of the Simyo balance/usage payloads is not formally documented,
-so the sensor entities defined here probe a number of plausible field paths
-and surface whichever one is present.
+The Simyo payloads are not documented. The fields read here were taken from
+the responses for one prepaid account with a data bundle.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -26,6 +27,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import SimyoCoordinator
+
+# Simyo reports usage per calendar month in Dutch time.
+SIMYO_TIMEZONE = ZoneInfo("Europe/Amsterdam")
 
 
 def _walk(data: Any, path: tuple[str, ...]) -> Any:
@@ -47,142 +51,150 @@ def _first_match(data: Any, candidates: tuple[tuple[str, ...], ...]) -> Any:
     return None
 
 
+def _number(value: Any) -> int | float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"expected a number, got {type(value).__name__}")
+    return value
+
+
+def _balance(data: dict[str, Any], today: date) -> Any:
+    return _first_match(
+        data.get("balance"),
+        (
+            ("result", "balance"),
+            ("balance",),
+            ("result", "creditBalance", "amount"),
+            ("creditBalance", "amount"),
+            ("result", "credit"),
+            ("credit",),
+        ),
+    )
+
+
+def _month_entries(
+    data: dict[str, Any], list_name: str, today: date
+) -> list[dict[str, Any]] | None:
+    """Return the entries for this month in one of the usage lists.
+
+    The lists hold one entry per month and unit. None means the list is
+    missing or does not cover this month.
+    """
+    entries = _walk(data, ("usage", "result", list_name))
+    if entries is None:
+        return None
+    found = [
+        entry
+        for entry in entries
+        if (entry["year"], entry["month"], entry["day"])
+        == (today.year, today.month, None)
+    ]
+    return found or None
+
+
+def _month_usage(
+    data: dict[str, Any], list_name: str, unit: str, today: date
+) -> int | float | None:
+    """Return this month's usage in ``unit``, inside and outside the bundle."""
+    entries = _month_entries(data, list_name, today)
+    if entries is None:
+        return None
+    values = [
+        _number(entry["insideBundleValue"]) + _number(entry["outsideBundleValue"])
+        for entry in entries
+        if entry["unitType"] == unit
+    ]
+    return sum(values) if values else None
+
+
+def _data_bundle(data: dict[str, Any]) -> dict[str, Any] | None:
+    bundle: dict[str, Any] | None = _walk(data, ("balance", "result", "dataBundle"))
+    return bundle
+
+
+def _data_used(data: dict[str, Any], today: date) -> int | float | None:
+    bundle = _data_bundle(data)
+    if bundle is not None:
+        # The bundle counts in bytes, sent as decimal strings.
+        return int(bundle["used"])
+    return _month_usage(data, "dataList", "Bytes", today)
+
+
+def _data_remaining(data: dict[str, Any], today: date) -> int | None:
+    bundle = _data_bundle(data)
+    if bundle is None or bundle["isInfiniteBundle"]:
+        return None
+    return int(bundle["total"]) - int(bundle["used"])
+
+
+def _voice_used(data: dict[str, Any], today: date) -> int | float | None:
+    return _month_usage(data, "voiceSMSList", "Seconds", today)
+
+
+def _out_of_bundle_costs(data: dict[str, Any], today: date) -> int | float | None:
+    entries = [
+        entry
+        for list_name in ("voiceSMSList", "dataList")
+        for entry in _month_entries(data, list_name, today) or ()
+    ]
+    if not entries:
+        return None
+    return sum(_number(entry["outsideBundleCostsInclVAT"]) for entry in entries)
+
+
 @dataclass(frozen=True, kw_only=True)
 class SimyoSensorDescription(SensorEntityDescription):
     """Describes a Simyo sensor and how to extract its value."""
 
-    section: str
-    value_fn: Callable[[Any], Any]
+    # Called with everything the coordinator fetched and today's date at Simyo.
+    value_fn: Callable[[dict[str, Any], date], int | float | None]
 
 
 SENSORS: tuple[SimyoSensorDescription, ...] = (
     SimyoSensorDescription(
         key="balance",
         translation_key="balance",
-        section="balance",
         device_class=SensorDeviceClass.MONETARY,
         native_unit_of_measurement=CURRENCY_EURO,
         state_class=SensorStateClass.TOTAL,
-        value_fn=lambda d: _first_match(
-            d,
-            (
-                ("result", "balance"),
-                ("balance",),
-                ("result", "creditBalance", "amount"),
-                ("creditBalance", "amount"),
-                ("result", "credit"),
-                ("credit",),
-            ),
-        ),
+        value_fn=_balance,
     ),
     SimyoSensorDescription(
         key="data_used",
         translation_key="data_used",
-        section="usage",
         device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement=UnitOfInformation.MEGABYTES,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIGABYTES,
+        suggested_display_precision=2,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        value_fn=lambda d: _first_match(
-            d,
-            (
-                ("result", "data", "used"),
-                ("data", "used"),
-                ("result", "usage", "data", "used"),
-                ("usage", "data", "used"),
-            ),
-        ),
+        value_fn=_data_used,
     ),
     SimyoSensorDescription(
         key="data_remaining",
         translation_key="data_remaining",
-        section="usage",
         device_class=SensorDeviceClass.DATA_SIZE,
-        native_unit_of_measurement=UnitOfInformation.MEGABYTES,
+        native_unit_of_measurement=UnitOfInformation.BYTES,
+        suggested_unit_of_measurement=UnitOfInformation.GIGABYTES,
+        suggested_display_precision=2,
         state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda d: _first_match(
-            d,
-            (
-                ("result", "data", "remaining"),
-                ("data", "remaining"),
-                ("result", "usage", "data", "remaining"),
-            ),
-        ),
+        value_fn=_data_remaining,
     ),
     SimyoSensorDescription(
         key="voice_used",
         translation_key="voice_used",
-        section="usage",
-        native_unit_of_measurement=UnitOfTime.MINUTES,
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        suggested_unit_of_measurement=UnitOfTime.MINUTES,
+        suggested_display_precision=0,
         state_class=SensorStateClass.TOTAL_INCREASING,
-        value_fn=lambda d: _first_match(
-            d,
-            (
-                ("result", "voice", "used"),
-                ("voice", "used"),
-                ("result", "calls", "used"),
-                ("calls", "used"),
-            ),
-        ),
-    ),
-    SimyoSensorDescription(
-        key="voice_remaining",
-        translation_key="voice_remaining",
-        section="usage",
-        native_unit_of_measurement=UnitOfTime.MINUTES,
-        state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda d: _first_match(
-            d,
-            (
-                ("result", "voice", "remaining"),
-                ("voice", "remaining"),
-                ("result", "calls", "remaining"),
-            ),
-        ),
-    ),
-    SimyoSensorDescription(
-        key="sms_used",
-        translation_key="sms_used",
-        section="usage",
-        state_class=SensorStateClass.TOTAL_INCREASING,
-        value_fn=lambda d: _first_match(
-            d,
-            (
-                ("result", "sms", "used"),
-                ("sms", "used"),
-                ("result", "texts", "used"),
-            ),
-        ),
-    ),
-    SimyoSensorDescription(
-        key="sms_remaining",
-        translation_key="sms_remaining",
-        section="usage",
-        state_class=SensorStateClass.MEASUREMENT,
-        value_fn=lambda d: _first_match(
-            d,
-            (
-                ("result", "sms", "remaining"),
-                ("sms", "remaining"),
-                ("result", "texts", "remaining"),
-            ),
-        ),
+        value_fn=_voice_used,
     ),
     SimyoSensorDescription(
         key="out_of_bundle_costs",
         translation_key="out_of_bundle_costs",
-        section="usage",
         device_class=SensorDeviceClass.MONETARY,
         native_unit_of_measurement=CURRENCY_EURO,
         state_class=SensorStateClass.TOTAL,
-        value_fn=lambda d: _first_match(
-            d,
-            (
-                ("result", "outOfBundle", "costs"),
-                ("outOfBundle", "costs"),
-                ("result", "extra", "costs"),
-                ("extra", "costs"),
-            ),
-        ),
+        value_fn=_out_of_bundle_costs,
     ),
 )
 
@@ -221,8 +233,7 @@ class SimyoSensor(CoordinatorEntity[SimyoCoordinator], SensorEntity):
         )
 
     @property
-    def native_value(self) -> Any:
-        section = self.coordinator.data.get(self.entity_description.section)
-        if section is None:
-            return None
-        return self.entity_description.value_fn(section)
+    def native_value(self) -> int | float | None:
+        return self.entity_description.value_fn(
+            self.coordinator.data, datetime.now(SIMYO_TIMEZONE).date()
+        )

@@ -42,10 +42,7 @@
       "balance": { "name": "Balance" },
       "data_used": { "name": "Data used" },
       "data_remaining": { "name": "Data remaining" },
-      "voice_used": { "name": "Voice minutes used" },
-      "voice_remaining": { "name": "Voice minutes remaining" },
-      "sms_used": { "name": "SMS used" },
-      "sms_remaining": { "name": "SMS remaining" },
+      "voice_used": { "name": "Voice used" },
       "out_of_bundle_costs": { "name": "Out-of-bundle costs" }
     }
   }
