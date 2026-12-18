@@ -17,6 +17,8 @@ import aiohttp
 
 from .const import API_BASE, CLIENT_PLATFORM, CLIENT_VERSION, USER_AGENT
 
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
+
 
 class SimyoAuthError(Exception):
     """Raised when the credentials are rejected."""
@@ -62,7 +64,10 @@ class SimyoClient:
         payload = {"phoneNumber": self._phone_number, "password": self._password}
         try:
             async with self._session.post(
-                url, json=payload, headers=self._headers(with_session=False)
+                url,
+                json=payload,
+                headers=self._headers(with_session=False),
+                timeout=REQUEST_TIMEOUT,
             ) as resp:
                 data = await resp.json(content_type=None)
                 if resp.status == 401 or resp.status == 403:
@@ -73,6 +78,8 @@ class SimyoClient:
                     raise SimyoApiError(
                         f"Login failed ({resp.status}): {data}"
                     )
+        except TimeoutError as err:
+            raise SimyoApiError("Login timed out") from err
         except aiohttp.ClientError as err:
             raise SimyoApiError(f"Login transport error: {err}") from err
 
@@ -100,13 +107,15 @@ class SimyoClient:
             await self.login()
         url = f"{API_BASE}/{path}"
         try:
-            async with self._session.get(url, headers=self._headers()) as resp:
+            async with self._session.get(
+                url, headers=self._headers(), timeout=REQUEST_TIMEOUT
+            ) as resp:
                 data = await resp.json(content_type=None)
                 if resp.status == 401:
                     self._session_token = None
                     await self.login()
                     async with self._session.get(
-                        url, headers=self._headers()
+                        url, headers=self._headers(), timeout=REQUEST_TIMEOUT
                     ) as retry:
                         data = await retry.json(content_type=None)
                         if retry.status >= 400:
@@ -117,6 +126,8 @@ class SimyoClient:
                 if resp.status >= 400:
                     raise SimyoApiError(f"GET {path} failed ({resp.status}): {data}")
                 return data
+        except TimeoutError as err:
+            raise SimyoApiError(f"GET {path} timed out") from err
         except aiohttp.ClientError as err:
             raise SimyoApiError(f"GET {path} transport error: {err}") from err
 
