@@ -19,11 +19,21 @@ and open an issue (or patch `sensor.py`).
 
 ## Installation
 
-1. Copy `custom_components/simyo` into your Home Assistant `config/custom_components/` directory.
-2. Restart Home Assistant.
-3. Go to **Settings → Devices & Services → Add Integration** and pick **Simyo**.
-4. Enter your Simyo phone number (e.g. `0612345678`) and your Mijn Simyo password.
-5. If two-factor authentication is enabled for your account, enter the code Simyo sends you.
+With [HACS](https://hacs.xyz/):
+
+1. In HACS, open the menu, choose **Custom repositories**, and add
+   `https://github.com/jelmer/homeassistant-simyo` with type **Integration**.
+2. Search for **Simyo** in HACS and download it.
+
+Without HACS, copy `custom_components/simyo` into your Home Assistant
+`config/custom_components/` directory.
+
+Then:
+
+1. Restart Home Assistant.
+2. Go to **Settings → Devices & Services → Add Integration** and pick **Simyo**.
+3. Enter your Simyo phone number (e.g. `0612345678`) and your Mijn Simyo password.
+4. If two-factor authentication is enabled for your account, enter the code Simyo sends you.
 
 The session is stored with the integration's configuration, so restarting
 Home Assistant does not need a new code. Treat backups of your configuration
