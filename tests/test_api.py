@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import aiohttp
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
 from custom_components.simyo import api
 
@@ -33,3 +35,74 @@ class TimeoutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             api.REQUEST_TIMEOUT, self.session.get.call_args.kwargs["timeout"]
         )
+
+
+class ClientTestCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.answers: list[web.Response] = []
+
+        async def handler(request: web.Request) -> web.Response:
+            return self.answers.pop(0)
+
+        app = web.Application()
+        app.router.add_route("*", "/{path:.*}", handler)
+        self.server = TestServer(app)
+        await self.server.start_server()
+        self.addAsyncCleanup(self.server.close)
+        api_base = patch.object(api, "API_BASE", str(self.server.make_url("")))
+        api_base.start()
+        self.addCleanup(api_base.stop)
+        self.session = aiohttp.ClientSession()
+        self.addAsyncCleanup(self.session.close)
+        self.client = api.SimyoClient(self.session, "0600000000", "secret")
+
+
+class LoginTests(ClientTestCase):
+    async def test_success(self) -> None:
+        self.answers = [web.json_response({"result": {"sessionToken": "token"}})]
+        await self.client.login()
+        self.assertEqual("token", self.client._session_token)
+
+    async def test_non_json_response(self) -> None:
+        self.answers = [web.Response(status=502, text="<html>Bad gateway</html>")]
+        with self.assertRaises(api.SimyoApiError) as cm:
+            await self.client.login()
+        self.assertEqual("Login returned invalid JSON (502)", str(cm.exception))
+
+    async def test_non_json_auth_failure(self) -> None:
+        self.answers = [web.Response(status=401, text="<html>Unauthorized</html>")]
+        with self.assertRaises(api.SimyoAuthError) as cm:
+            await self.client.login()
+        self.assertEqual("Authentication failed", str(cm.exception))
+
+    async def test_non_object_auth_failure(self) -> None:
+        self.answers = [web.json_response(["denied"], status=403)]
+        with self.assertRaises(api.SimyoAuthError) as cm:
+            await self.client.login()
+        self.assertEqual("Authentication failed", str(cm.exception))
+
+
+class GetTests(ClientTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.client._session_token = "token"
+
+    async def test_success(self) -> None:
+        self.answers = [web.json_response({"result": {"balance": 7.5}})]
+        self.assertEqual({"result": {"balance": 7.5}}, await self.client.get_balance())
+
+    async def test_non_json_response(self) -> None:
+        self.answers = [web.Response(status=503, text="<html>Unavailable</html>")]
+        with self.assertRaises(api.SimyoApiError) as cm:
+            await self.client.get_balance()
+        self.assertEqual("GET balance returned invalid JSON (503)", str(cm.exception))
+
+    async def test_non_json_response_after_relogin(self) -> None:
+        self.answers = [
+            web.Response(status=401, text="<html>Unauthorized</html>"),
+            web.json_response({"sessionToken": "new"}),
+            web.Response(status=200, text="<html>Maintenance</html>"),
+        ]
+        with self.assertRaises(api.SimyoApiError) as cm:
+            await self.client.get_balance()
+        self.assertEqual("GET balance returned invalid JSON (200)", str(cm.exception))
