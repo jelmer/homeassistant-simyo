@@ -6,15 +6,14 @@ app API and exposes balance, data, voice, SMS, and out-of-bundle costs as sensor
 ## Status
 
 Unofficial. The integration uses the same private app API that the Mijn Simyo
-iOS/Android app talks to (`https://appapi.simyo.nl/simyoapi/api/v1`). Simyo
-does not publish documentation for this API, so the integration may break if
-they change it.
+Android app talks to (`https://appapi.simyo.nl/webapi/api`), and identifies
+itself as that app. Simyo does not publish documentation for this API, so the
+integration may break if they change it.
 
-The login endpoint (`POST /sessions`) and the `balance` and `usage` endpoints
-are confirmed to exist and respond to the headers and authentication scheme
-this integration uses. The exact JSON shape of the `balance` and `usage`
-responses, however, was not available at build time. The sensor platform
-therefore probes a few likely field paths. If a sensor stays `unknown`,
+It logs in with `POST /v1/sessions`, and reads the prepaid balance from
+`GET /v1/overview/prepaid` and usage from `POST /v2/usage.aggregated`. The
+exact JSON shape of those responses was not available at build time. The
+sensor platform therefore probes a few likely field paths. If a sensor stays `unknown`,
 enable debug logging for the integration, find the right field in the logged
 payload, and open an issue (or patch `sensor.py`).
 
@@ -29,11 +28,14 @@ payload, and open an issue (or patch `sensor.py`).
 
 | Sensor | Source endpoint |
 | ------ | --------------- |
-| Balance | `balance` |
-| Data used / remaining | `usage` |
-| Voice minutes used / remaining | `usage` |
-| SMS used / remaining | `usage` |
-| Out-of-bundle costs | `usage` |
+| Balance | `v1/overview/prepaid` |
+| Data used / remaining | `v2/usage.aggregated` |
+| Voice minutes used / remaining | `v2/usage.aggregated` |
+| SMS used / remaining | `v2/usage.aggregated` |
+| Out-of-bundle costs | `v2/usage.aggregated` |
+
+The balance only exists for prepaid numbers. On a subscription the balance
+sensor stays `unknown` and the other sensors keep working.
 
 The raw payloads are not published as sensor attributes, since attributes are
 recorded in the history database and visible to every user of the Home

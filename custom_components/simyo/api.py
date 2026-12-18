@@ -1,26 +1,41 @@
 """Async client for the Simyo (mijn.simyo.nl) app API.
 
-The app talks to ``https://appapi.simyo.nl/simyoapi/api/v1``. Login takes a
+The Android app talks to ``https://appapi.simyo.nl/webapi/api``. Login takes a
 phone number and password and returns a session token, which is then sent on
 subsequent calls in the ``X-Session-Token`` header.
 
-Verified endpoints: ``sessions``, ``balance``, ``usage``. Other endpoints
-(``settings``, ``address``, ``esim/get-by-customer``) are reachable but not
-used here.
+Endpoints under ``v1`` report failures through the HTTP status. Endpoints
+under ``v2`` answer 200 and put an ``error`` object in the body instead.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
+from uuid import uuid4
 
 import aiohttp
 
-from .const import API_BASE, CLIENT_PLATFORM, CLIENT_VERSION, USER_AGENT
+from .const import (
+    API_BASE,
+    CLIENT_PLATFORM,
+    CLIENT_TOKEN,
+    CLIENT_VERSION,
+    USER_AGENT,
+)
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
 
 _LOGGER = logging.getLogger(__name__)
+
+_BAD_CREDENTIALS = ("caller:invalidCredentials", "invalid credentials")
+_BAD_SESSION = (
+    "caller:badSession",
+    "caller:missingSessionToken",
+    "bad session",
+    "missing sessionToken",
+)
 
 
 class SimyoAuthError(Exception):
@@ -39,13 +54,37 @@ class SimyoUnexpectedResponseError(SimyoApiError):
     """Raised when a response is not in the shape we know how to read."""
 
 
-async def _read_json(resp: aiohttp.ClientResponse, action: str) -> Any:
+def _parse_json(body: bytes, action: str, status: int) -> Any:
+    if not body.strip():
+        return None
     try:
-        return await resp.json(content_type=None)
+        return json.loads(body)
     except ValueError as err:
         raise SimyoUnexpectedResponseError(
-            f"{action} returned invalid JSON ({resp.status})"
+            f"{action} returned invalid JSON ({status})"
         ) from err
+
+
+def _error(data: Any) -> dict[str, Any] | None:
+    """Return the ``error`` object of a response body, if it has one."""
+    if not isinstance(data, dict):
+        return None
+    error = data.get("error")
+    return error if isinstance(error, dict) else None
+
+
+def _has_error(data: Any, markers: tuple[str, ...]) -> bool:
+    error = _error(data)
+    if error is None:
+        return False
+    return error.get("code") in markers or error.get("message") in markers
+
+
+def _result(data: Any) -> Any:
+    """Unwrap the ``result`` envelope that some endpoints use."""
+    if isinstance(data, dict) and "result" in data:
+        return data["result"]
+    return data
 
 
 class SimyoClient:
@@ -56,52 +95,80 @@ class SimyoClient:
         session: aiohttp.ClientSession,
         phone_number: str,
         password: str,
+        device_id: str | None = None,
     ) -> None:
         self._session = session
         self._phone_number = phone_number
         self._password = password
+        self._device_id = device_id or str(uuid4())
         self._session_token: str | None = None
+        self._balance_failed = False
 
     @property
     def phone_number(self) -> str:
         return self._phone_number
 
-    def _headers(self, *, with_session: bool = True) -> dict[str, str]:
+    @property
+    def device_id(self) -> str:
+        return self._device_id
+
+    def _headers(self, token: str | None) -> dict[str, str]:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
             "User-Agent": USER_AGENT,
+            "X-Client-Token": CLIENT_TOKEN,
             "X-Client-Platform": CLIENT_PLATFORM,
             "X-Client-Version": CLIENT_VERSION,
+            "X-Device-ID": self._device_id,
         }
-        if with_session and self._session_token:
-            headers["X-Session-Token"] = self._session_token
+        if token:
+            headers["X-Session-Token"] = token
         return headers
 
-    async def login(self) -> None:
-        """Authenticate and store the session token."""
-        url = f"{API_BASE}/sessions"
-        payload = {"phoneNumber": self._phone_number, "password": self._password}
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        action: str,
+        *,
+        payload: Any = None,
+        token: str | None = None,
+    ) -> tuple[int, bytes]:
+        """Send a request and return the status and the undecoded body."""
         try:
-            async with self._session.post(
-                url,
+            async with self._session.request(
+                method,
+                f"{API_BASE}/{path}",
                 json=payload,
-                headers=self._headers(with_session=False),
+                headers=self._headers(token),
                 timeout=REQUEST_TIMEOUT,
                 allow_redirects=False,
             ) as resp:
-                if resp.status == 401 or resp.status == 403:
-                    raise SimyoAuthError(await self._auth_error_message(resp))
-                if resp.status == 426:
-                    raise SimyoClientOutdatedError("Login requires a newer client")
-                data = await _read_json(resp, "Login")
-                if resp.status >= 300:
-                    _LOGGER.debug("Login failed (%s): %s", resp.status, data)
-                    raise SimyoApiError(f"Login failed ({resp.status})")
+                return resp.status, await resp.read()
         except TimeoutError as err:
-            raise SimyoApiError("Login timed out") from err
+            raise SimyoApiError(f"{action} timed out") from err
         except aiohttp.ClientError as err:
-            raise SimyoApiError(f"Login transport error: {err}") from err
+            raise SimyoApiError(f"{action} transport error: {err}") from err
+
+    async def login(self) -> None:
+        """Authenticate and store the session token."""
+        status, body = await self._request(
+            "POST",
+            "v1/sessions",
+            "Login",
+            payload={"phoneNumber": self._phone_number, "password": self._password},
+        )
+        if status == 401 or status == 403:
+            raise SimyoAuthError(self._auth_error_message(body))
+        if status == 426:
+            raise SimyoClientOutdatedError("Login requires a newer client")
+        data = _parse_json(body, "Login", status)
+        if _has_error(data, _BAD_CREDENTIALS):
+            raise SimyoAuthError("Authentication failed")
+        if status >= 300 or _error(data) is not None:
+            _LOGGER.debug("Login failed (%s): %s", status, data)
+            raise SimyoApiError(f"Login failed ({status})")
 
         token = self._extract_session_token(data)
         if not token:
@@ -114,10 +181,10 @@ class SimyoClient:
         self._session_token = token
 
     @staticmethod
-    async def _auth_error_message(resp: aiohttp.ClientResponse) -> str:
+    def _auth_error_message(body: bytes) -> str:
         default = "Authentication failed"
         try:
-            data = await resp.json(content_type=None)
+            data = json.loads(body)
         except ValueError:
             return default
         if not isinstance(data, dict):
@@ -126,66 +193,70 @@ class SimyoClient:
 
     @staticmethod
     def _extract_session_token(data: Any) -> str | None:
-        if not isinstance(data, dict):
+        result = _result(data)
+        if not isinstance(result, dict):
             return None
         for key in ("sessionToken", "session_token", "token"):
-            if key in data and isinstance(data[key], str):
-                return data[key]
-        result = data.get("result")
-        if isinstance(result, dict):
-            for key in ("sessionToken", "session_token", "token"):
-                if key in result and isinstance(result[key], str):
-                    return result[key]
+            if key in result and isinstance(result[key], str):
+                return result[key]
         return None
 
-    async def _get(self, path: str) -> Any:
+    async def _fetch(self, method: str, path: str, payload: Any = None) -> Any:
         if not self._session_token:
             await self.login()
-        url = f"{API_BASE}/{path}"
-        try:
-            async with self._session.get(
-                url,
-                headers=self._headers(),
-                timeout=REQUEST_TIMEOUT,
-                allow_redirects=False,
-            ) as resp:
-                if resp.status == 401 or resp.status == 403:
-                    self._session_token = None
-                    await self.login()
-                    async with self._session.get(
-                        url,
-                        headers=self._headers(),
-                        timeout=REQUEST_TIMEOUT,
-                        allow_redirects=False,
-                    ) as retry:
-                        data = await _read_json(retry, f"GET {path}")
-                        if retry.status >= 300:
-                            _LOGGER.debug(
-                                "GET %s failed (%s): %s", path, retry.status, data
-                            )
-                            raise SimyoApiError(f"GET {path} failed ({retry.status})")
-                        return data
-                data = await _read_json(resp, f"GET {path}")
-                if resp.status >= 300:
-                    _LOGGER.debug("GET %s failed (%s): %s", path, resp.status, data)
-                    raise SimyoApiError(f"GET {path} failed ({resp.status})")
-                return data
-        except TimeoutError as err:
-            raise SimyoApiError(f"GET {path} timed out") from err
-        except aiohttp.ClientError as err:
-            raise SimyoApiError(f"GET {path} transport error: {err}") from err
+        action = f"{method} {path}"
+        status, data = await self._fetch_once(method, path, action, payload)
+        if status == 401 or status == 403 or _has_error(data, _BAD_SESSION):
+            self._session_token = None
+            await self.login()
+            status, data = await self._fetch_once(method, path, action, payload)
+        if status >= 300 or _error(data) is not None:
+            _LOGGER.debug("%s failed (%s): %s", action, status, data)
+            raise SimyoApiError(f"{action} failed ({status})")
+        return data
+
+    async def _fetch_once(
+        self, method: str, path: str, action: str, payload: Any
+    ) -> tuple[int, Any]:
+        status, body = await self._request(
+            method, path, action, payload=payload, token=self._session_token
+        )
+        if status == 401 or status == 403:
+            return status, None
+        return status, _parse_json(body, action, status)
 
     async def get_balance(self) -> Any:
-        """Return the raw response from the balance endpoint."""
-        return await self._get("balance")
+        """Return the raw response from the prepaid overview endpoint."""
+        return await self._fetch("GET", "v1/overview/prepaid")
 
     async def get_usage(self) -> Any:
-        """Return the raw response from the usage endpoint."""
-        return await self._get("usage")
+        """Return the raw response from the aggregated usage endpoint."""
+        return await self._fetch("POST", "v2/usage.aggregated", {})
+
+    async def _get_balance_if_available(self) -> Any:
+        """Return the prepaid overview, or None if Simyo will not provide it.
+
+        The overview only exists for prepaid numbers, so failing to get it
+        must not take the usage sensors down with it.
+        """
+        try:
+            balance = await self.get_balance()
+        except SimyoAuthError:
+            raise
+        except SimyoApiError as err:
+            _LOGGER.log(
+                logging.DEBUG if self._balance_failed else logging.WARNING,
+                "Could not fetch the prepaid balance: %s",
+                err,
+            )
+            self._balance_failed = True
+            return None
+        self._balance_failed = False
+        return balance
 
     async def fetch_all(self) -> dict[str, Any]:
         """Fetch every supported endpoint and return them by name."""
         return {
-            "balance": await self.get_balance(),
+            "balance": await self._get_balance_if_available(),
             "usage": await self.get_usage(),
         }

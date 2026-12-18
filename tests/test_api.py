@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import dataclass
+from typing import Any
 from unittest.mock import Mock, patch
 
 import aiohttp
@@ -11,12 +13,13 @@ from aiohttp.test_utils import TestServer
 
 from custom_components.simyo import api
 
+BAD_SESSION = {"error": {"code": "caller:badSession", "message": "Sorry"}}
+
 
 class TimeoutTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.session = Mock(spec=aiohttp.ClientSession)
-        self.session.post.side_effect = TimeoutError
-        self.session.get.side_effect = TimeoutError
+        self.session.request.side_effect = TimeoutError
         self.client = api.SimyoClient(self.session, "0600000000", "secret")
 
     async def test_login(self) -> None:
@@ -24,24 +27,43 @@ class TimeoutTests(unittest.IsolatedAsyncioTestCase):
             await self.client.login()
         self.assertEqual("Login timed out", str(cm.exception))
         self.assertEqual(
-            api.REQUEST_TIMEOUT, self.session.post.call_args.kwargs["timeout"]
+            api.REQUEST_TIMEOUT, self.session.request.call_args.kwargs["timeout"]
         )
 
     async def test_get(self) -> None:
         self.client._session_token = "token"
         with self.assertRaises(api.SimyoApiError) as cm:
             await self.client.get_balance()
-        self.assertEqual("GET balance timed out", str(cm.exception))
+        self.assertEqual("GET v1/overview/prepaid timed out", str(cm.exception))
         self.assertEqual(
-            api.REQUEST_TIMEOUT, self.session.get.call_args.kwargs["timeout"]
+            api.REQUEST_TIMEOUT, self.session.request.call_args.kwargs["timeout"]
         )
+
+
+@dataclass
+class Request:
+    method: str
+    path: str
+    session_token: str | None
+    body: Any
 
 
 class ClientTestCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.answers: list[web.Response] = []
+        self.requests: list[Request] = []
+        self.headers: list[dict[str, str]] = []
 
         async def handler(request: web.Request) -> web.Response:
+            self.requests.append(
+                Request(
+                    request.method,
+                    request.path,
+                    request.headers.get("X-Session-Token"),
+                    await request.json() if request.can_read_body else None,
+                )
+            )
+            self.headers.append(dict(request.headers))
             return self.answers.pop(0)
 
         app = web.Application()
@@ -54,7 +76,9 @@ class ClientTestCase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(api_base.stop)
         self.session = aiohttp.ClientSession()
         self.addAsyncCleanup(self.session.close)
-        self.client = api.SimyoClient(self.session, "0600000000", "secret")
+        self.client = api.SimyoClient(
+            self.session, "0600000000", "secret", device_id="device"
+        )
 
 
 class LoginTests(ClientTestCase):
@@ -62,12 +86,60 @@ class LoginTests(ClientTestCase):
         self.answers = [web.json_response({"result": {"sessionToken": "token"}})]
         await self.client.login()
         self.assertEqual("token", self.client._session_token)
+        self.assertEqual(
+            [
+                Request(
+                    "POST",
+                    "/v1/sessions",
+                    None,
+                    {"phoneNumber": "0600000000", "password": "secret"},
+                )
+            ],
+            self.requests,
+        )
+
+    async def test_identifies_as_the_android_app(self) -> None:
+        self.answers = [web.json_response({"sessionToken": "token"})]
+        await self.client.login()
+        (headers,) = self.headers
+        self.assertEqual(
+            {
+                "X-Client-Token": api.CLIENT_TOKEN,
+                "X-Client-Platform": "android",
+                "X-Client-Version": "4.31.2",
+                "X-Device-ID": "device",
+                "User-Agent": "MijnSimyoFT/4.31.2 (Android)",
+            },
+            {
+                name: headers[name]
+                for name in (
+                    "X-Client-Token",
+                    "X-Client-Platform",
+                    "X-Client-Version",
+                    "X-Device-ID",
+                    "User-Agent",
+                )
+            },
+        )
+
+    async def test_device_id_defaults_to_a_random_one(self) -> None:
+        first = api.SimyoClient(self.session, "0600000000", "secret")
+        second = api.SimyoClient(self.session, "0600000000", "secret")
+        self.assertNotEqual(first.device_id, second.device_id)
 
     async def test_non_json_response(self) -> None:
         self.answers = [web.Response(status=502, text="<html>Bad gateway</html>")]
         with self.assertRaises(api.SimyoApiError) as cm:
             await self.client.login()
         self.assertEqual("Login returned invalid JSON (502)", str(cm.exception))
+
+    async def test_auth_failure(self) -> None:
+        self.answers = [
+            web.json_response({"code": 401, "message": "Unauthorised"}, status=401)
+        ]
+        with self.assertRaises(api.SimyoAuthError) as cm:
+            await self.client.login()
+        self.assertEqual("Unauthorised", str(cm.exception))
 
     async def test_non_json_auth_failure(self) -> None:
         self.answers = [web.Response(status=401, text="<html>Unauthorized</html>")]
@@ -81,21 +153,137 @@ class LoginTests(ClientTestCase):
             await self.client.login()
         self.assertEqual("Authentication failed", str(cm.exception))
 
+    async def test_invalid_credentials_in_body(self) -> None:
+        self.answers = [
+            web.json_response(
+                {"error": {"code": "caller:invalidCredentials", "message": "Sorry"}}
+            )
+        ]
+        with self.assertRaises(api.SimyoAuthError) as cm:
+            await self.client.login()
+        self.assertEqual("Authentication failed", str(cm.exception))
 
-class GetTests(ClientTestCase):
+    async def test_other_error_in_body(self) -> None:
+        self.answers = [web.json_response({"error": {"code": "callee:down"}})]
+        with self.assertRaises(api.SimyoApiError) as cm:
+            await self.client.login()
+        self.assertEqual("Login failed (200)", str(cm.exception))
+
+
+class FetchTests(ClientTestCase):
     async def asyncSetUp(self) -> None:
         await super().asyncSetUp()
         self.client._session_token = "token"
 
-    async def test_success(self) -> None:
-        self.answers = [web.json_response({"result": {"balance": 7.5}})]
-        self.assertEqual({"result": {"balance": 7.5}}, await self.client.get_balance())
+    async def test_balance(self) -> None:
+        self.answers = [web.json_response({"creditBalance": {"amount": 7.5}})]
+        self.assertEqual(
+            {"creditBalance": {"amount": 7.5}}, await self.client.get_balance()
+        )
+        self.assertEqual(
+            [Request("GET", "/v1/overview/prepaid", "token", None)], self.requests
+        )
+
+    async def test_usage(self) -> None:
+        self.answers = [web.json_response({"result": {"data": {"used": 123}}})]
+        self.assertEqual(
+            {"result": {"data": {"used": 123}}}, await self.client.get_usage()
+        )
+        self.assertEqual(
+            [Request("POST", "/v2/usage.aggregated", "token", {})], self.requests
+        )
+
+    async def test_logs_in_first_without_a_session(self) -> None:
+        self.client._session_token = None
+        self.answers = [
+            web.json_response({"sessionToken": "new"}),
+            web.json_response({"balance": 7.5}),
+        ]
+        self.assertEqual({"balance": 7.5}, await self.client.get_balance())
+        self.assertEqual(
+            [("/v1/sessions", None), ("/v1/overview/prepaid", "new")],
+            [(r.path, r.session_token) for r in self.requests],
+        )
 
     async def test_non_json_response(self) -> None:
         self.answers = [web.Response(status=503, text="<html>Unavailable</html>")]
         with self.assertRaises(api.SimyoApiError) as cm:
             await self.client.get_balance()
-        self.assertEqual("GET balance returned invalid JSON (503)", str(cm.exception))
+        self.assertEqual(
+            "GET v1/overview/prepaid returned invalid JSON (503)", str(cm.exception)
+        )
+
+    async def test_error_status(self) -> None:
+        self.answers = [web.json_response({"code": 500}, status=500)]
+        with self.assertRaises(api.SimyoApiError) as cm:
+            await self.client.get_balance()
+        self.assertEqual("GET v1/overview/prepaid failed (500)", str(cm.exception))
+
+    async def test_error_in_body(self) -> None:
+        self.answers = [web.json_response({"error": {"code": "callee:down"}})]
+        with self.assertRaises(api.SimyoApiError) as cm:
+            await self.client.get_usage()
+        self.assertEqual(
+            "POST v2/usage.aggregated failed (200)",
+            str(cm.exception),
+        )
+
+
+class ReloginTests(ClientTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.client._session_token = "expired"
+
+    async def test_unauthorized_status(self) -> None:
+        self.answers = [
+            web.Response(status=401, text="<html>Unauthorized</html>"),
+            web.json_response({"sessionToken": "new"}),
+            web.json_response({"balance": 7.5}),
+        ]
+        self.assertEqual({"balance": 7.5}, await self.client.get_balance())
+        self.assertEqual(
+            [
+                ("/v1/overview/prepaid", "expired"),
+                ("/v1/sessions", None),
+                ("/v1/overview/prepaid", "new"),
+            ],
+            [(r.path, r.session_token) for r in self.requests],
+        )
+
+    async def test_forbidden_status(self) -> None:
+        self.answers = [
+            web.json_response({}, status=403),
+            web.json_response({"sessionToken": "new"}),
+            web.json_response({"balance": 7.5}),
+        ]
+        self.assertEqual({"balance": 7.5}, await self.client.get_balance())
+        self.assertEqual("new", self.client._session_token)
+
+    async def test_bad_session_in_body(self) -> None:
+        self.answers = [
+            web.json_response(BAD_SESSION),
+            web.json_response({"sessionToken": "new"}),
+            web.json_response({"result": {}}),
+        ]
+        self.assertEqual({"result": {}}, await self.client.get_usage())
+        self.assertEqual(
+            [
+                ("/v2/usage.aggregated", "expired"),
+                ("/v1/sessions", None),
+                ("/v2/usage.aggregated", "new"),
+            ],
+            [(r.path, r.session_token) for r in self.requests],
+        )
+
+    async def test_gives_up_after_one_attempt(self) -> None:
+        self.answers = [
+            web.json_response(BAD_SESSION),
+            web.json_response({"sessionToken": "new"}),
+            web.json_response(BAD_SESSION),
+        ]
+        with self.assertRaises(api.SimyoApiError) as cm:
+            await self.client.get_usage()
+        self.assertEqual("POST v2/usage.aggregated failed (200)", str(cm.exception))
 
     async def test_non_json_response_after_relogin(self) -> None:
         self.answers = [
@@ -105,7 +293,74 @@ class GetTests(ClientTestCase):
         ]
         with self.assertRaises(api.SimyoApiError) as cm:
             await self.client.get_balance()
-        self.assertEqual("GET balance returned invalid JSON (200)", str(cm.exception))
+        self.assertEqual(
+            "GET v1/overview/prepaid returned invalid JSON (200)", str(cm.exception)
+        )
+
+
+class FetchAllTests(ClientTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.client._session_token = "token"
+
+    async def test_success(self) -> None:
+        self.answers = [
+            web.json_response({"balance": 7.5}),
+            web.json_response({"result": {"data": {"used": 123}}}),
+        ]
+        self.assertEqual(
+            {"balance": {"balance": 7.5}, "usage": {"result": {"data": {"used": 123}}}},
+            await self.client.fetch_all(),
+        )
+
+    async def test_usage_survives_missing_balance(self) -> None:
+        self.answers = [
+            web.json_response({"code": 404, "message": "Not prepaid"}, status=404),
+            web.json_response({"result": {"data": {"used": 123}}}),
+            web.json_response({"code": 404, "message": "Not prepaid"}, status=404),
+            web.json_response({"result": {"data": {"used": 456}}}),
+        ]
+        failure = "GET v1/overview/prepaid failed (404)"
+        details = f"DEBUG:{api.__name__}:{failure}: " + str(
+            {"code": 404, "message": "Not prepaid"}
+        )
+        message = f"Could not fetch the prepaid balance: {failure}"
+        with self.assertLogs(api._LOGGER, "DEBUG") as logs:
+            first = await self.client.fetch_all()
+            second = await self.client.fetch_all()
+        self.assertEqual(
+            {"balance": None, "usage": {"result": {"data": {"used": 123}}}}, first
+        )
+        self.assertEqual(
+            {"balance": None, "usage": {"result": {"data": {"used": 456}}}}, second
+        )
+        self.assertEqual(
+            [
+                details,
+                f"WARNING:{api.__name__}:{message}",
+                details,
+                f"DEBUG:{api.__name__}:{message}",
+            ],
+            logs.output,
+        )
+
+    async def test_usage_failure_is_reported(self) -> None:
+        self.answers = [
+            web.json_response({"balance": 7.5}),
+            web.json_response({"code": 500}, status=500),
+        ]
+        with self.assertRaises(api.SimyoApiError) as cm:
+            await self.client.fetch_all()
+        self.assertEqual("POST v2/usage.aggregated failed (500)", str(cm.exception))
+
+    async def test_rejected_credentials_are_reported(self) -> None:
+        self.answers = [
+            web.json_response({}, status=401),
+            web.json_response({"message": "Wrong password"}, status=401),
+        ]
+        with self.assertRaises(api.SimyoAuthError) as cm:
+            await self.client.fetch_all()
+        self.assertEqual("Wrong password", str(cm.exception))
 
 
 class LoginErrorClassTests(ClientTestCase):
@@ -160,7 +415,7 @@ class ErrorMessageTests(ClientTestCase):
             logs.output,
         )
 
-    async def test_get_failure(self) -> None:
+    async def test_fetch_failure(self) -> None:
         self.client._session_token = "token"
         self.answers = [web.json_response({"account": "private"}, status=500)]
         with (
@@ -168,13 +423,15 @@ class ErrorMessageTests(ClientTestCase):
             self.assertRaises(api.SimyoApiError) as cm,
         ):
             await self.client.get_balance()
-        self.assertEqual("GET balance failed (500)", str(cm.exception))
+        self.assertEqual("GET v1/overview/prepaid failed (500)", str(cm.exception))
         self.assertEqual(
-            self.debug_log("GET balance failed (500): {'account': 'private'}"),
+            self.debug_log(
+                "GET v1/overview/prepaid failed (500): {'account': 'private'}"
+            ),
             logs.output,
         )
 
-    async def test_get_failure_after_relogin(self) -> None:
+    async def test_fetch_failure_after_relogin(self) -> None:
         self.client._session_token = "expired"
         self.answers = [
             web.json_response({}, status=401),
@@ -186,9 +443,11 @@ class ErrorMessageTests(ClientTestCase):
             self.assertRaises(api.SimyoApiError) as cm,
         ):
             await self.client.get_balance()
-        self.assertEqual("GET balance failed (500)", str(cm.exception))
+        self.assertEqual("GET v1/overview/prepaid failed (500)", str(cm.exception))
         self.assertEqual(
-            self.debug_log("GET balance failed (500): {'account': 'private'}"),
+            self.debug_log(
+                "GET v1/overview/prepaid failed (500): {'account': 'private'}"
+            ),
             logs.output,
         )
 
@@ -209,7 +468,7 @@ class RedirectTests(ClientTestCase):
         self.answers = [self.redirect(), web.json_response({"balance": 7.5})]
         with self.assertRaises(api.SimyoApiError) as cm:
             await self.client.get_balance()
-        self.assertEqual("GET balance failed (302)", str(cm.exception))
+        self.assertEqual("GET v1/overview/prepaid failed (302)", str(cm.exception))
         self.assertEqual(1, len(self.answers))
 
     async def test_get_after_relogin(self) -> None:
@@ -222,26 +481,5 @@ class RedirectTests(ClientTestCase):
         ]
         with self.assertRaises(api.SimyoApiError) as cm:
             await self.client.get_balance()
-        self.assertEqual("GET balance failed (302)", str(cm.exception))
+        self.assertEqual("GET v1/overview/prepaid failed (302)", str(cm.exception))
         self.assertEqual(1, len(self.answers))
-
-
-class ReloginTests(ClientTestCase):
-    async def asyncSetUp(self) -> None:
-        await super().asyncSetUp()
-        self.client._session_token = "expired"
-
-    async def check_relogin(self, status: int) -> None:
-        self.answers = [
-            web.json_response({}, status=status),
-            web.json_response({"sessionToken": "new"}),
-            web.json_response({"balance": 7.5}),
-        ]
-        self.assertEqual({"balance": 7.5}, await self.client.get_balance())
-        self.assertEqual("new", self.client._session_token)
-
-    async def test_unauthorized(self) -> None:
-        await self.check_relogin(401)
-
-    async def test_forbidden(self) -> None:
-        await self.check_relogin(403)

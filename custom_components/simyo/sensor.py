@@ -68,6 +68,8 @@ SENSORS: tuple[SimyoSensorDescription, ...] = (
             (
                 ("result", "balance"),
                 ("balance",),
+                ("result", "creditBalance", "amount"),
+                ("creditBalance", "amount"),
                 ("result", "credit"),
                 ("credit",),
             ),
