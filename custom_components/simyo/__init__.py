@@ -20,7 +20,7 @@ from .const import (
 )
 from .coordinator import SimyoCoordinator
 
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
 
 
 def ensure_device_id(hass: HomeAssistant, entry: ConfigEntry) -> str:

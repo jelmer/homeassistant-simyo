@@ -42,10 +42,19 @@ restart.
 | Data used / remaining | `v1/overview/prepaid` (the data bundle) |
 | Voice used | `v2/usage.aggregated` |
 | Out-of-bundle costs | `v2/usage.aggregated` |
+| Data bundle size / end / auto-extend | `v1/overview/prepaid` (the data bundle) |
+| Out-of-bundle data / voice | `v2/usage.aggregated` |
+| Unread activities | `v1/overview/prepaid` |
+| Open reminders | `v1/overview/prepaid` |
+| Data usage updated / voice usage updated | both |
 
-Voice used and out-of-bundle costs cover the current calendar month. Without
+Voice used and the out-of-bundle sensors cover the current calendar month. Without
 a data bundle, data used is this month's usage and data remaining stays
 `unknown`. Simyo does not report remaining minutes or SMS counts.
+
+Open reminders counts the notices the app shows as needing attention, such as
+an unpaid invoice. Simyo can take days to update the voice figures; the two
+"updated" sensors show how old the numbers are.
 
 The balance only exists for prepaid numbers. On a subscription the balance
 sensor stays `unknown` and the other sensors keep working.
