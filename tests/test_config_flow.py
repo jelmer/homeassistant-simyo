@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from uuid import UUID
 
 from homeassistant.config_entries import SOURCE_USER, ConfigEntries
 from homeassistant.const import CONF_PASSWORD
@@ -16,7 +17,7 @@ from custom_components.simyo.api import (
     SimyoUnexpectedResponseError,
 )
 from custom_components.simyo.config_flow import SimyoConfigFlow
-from custom_components.simyo.const import CONF_PHONE_NUMBER, DOMAIN
+from custom_components.simyo.const import CONF_DEVICE_ID, CONF_PHONE_NUMBER, DOMAIN
 
 
 class RecordingFlow(SimyoConfigFlow):
@@ -93,6 +94,18 @@ class UserStepTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([("0612345678", "secret")], self.flow.logins)
         self.assertEqual("Simyo 0612345678", result["title"])
         self.assertEqual(
-            {CONF_PHONE_NUMBER: "0612345678", CONF_PASSWORD: "secret"},
+            {
+                CONF_PHONE_NUMBER: "0612345678",
+                CONF_PASSWORD: "secret",
+                CONF_DEVICE_ID: self.flow._device_id,
+            },
             result["data"],
         )
+
+    async def test_device_id(self) -> None:
+        result = await self.flow.async_step_user(
+            {CONF_PHONE_NUMBER: "0612345678", CONF_PASSWORD: "secret"}
+        )
+        device_id = result["data"][CONF_DEVICE_ID]
+        self.assertEqual(device_id, str(UUID(device_id)))
+        self.assertNotEqual(device_id, RecordingFlow()._device_id)

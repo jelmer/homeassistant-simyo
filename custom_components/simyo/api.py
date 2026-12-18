@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any
-from uuid import uuid4
 
 import aiohttp
 
@@ -95,12 +94,12 @@ class SimyoClient:
         session: aiohttp.ClientSession,
         phone_number: str,
         password: str,
-        device_id: str | None = None,
+        device_id: str,
     ) -> None:
         self._session = session
         self._phone_number = phone_number
         self._password = password
-        self._device_id = device_id or str(uuid4())
+        self._device_id = device_id
         self._session_token: str | None = None
         self._balance_failed = False
 

@@ -5,6 +5,7 @@ from datetime import timedelta
 DOMAIN = "simyo"
 
 CONF_PHONE_NUMBER = "phone_number"
+CONF_DEVICE_ID = "device_id"
 
 DEFAULT_SCAN_INTERVAL = timedelta(hours=5)
 

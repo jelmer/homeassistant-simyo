@@ -26,7 +26,7 @@ class SensorTests(unittest.IsolatedAsyncioTestCase):
         session = aiohttp.ClientSession()
         self.addAsyncCleanup(session.close)
         self.coordinator = SimyoCoordinator(
-            hass, SimyoClient(session, "0600000000", "secret")
+            hass, SimyoClient(session, "0600000000", "secret", "device")
         )
         self.entry = ConfigEntry(
             data={},

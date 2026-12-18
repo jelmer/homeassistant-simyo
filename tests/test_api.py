@@ -20,7 +20,7 @@ class TimeoutTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.session = Mock(spec=aiohttp.ClientSession)
         self.session.request.side_effect = TimeoutError
-        self.client = api.SimyoClient(self.session, "0600000000", "secret")
+        self.client = api.SimyoClient(self.session, "0600000000", "secret", "device")
 
     async def test_login(self) -> None:
         with self.assertRaises(api.SimyoApiError) as cm:
@@ -121,11 +121,6 @@ class LoginTests(ClientTestCase):
                 )
             },
         )
-
-    async def test_device_id_defaults_to_a_random_one(self) -> None:
-        first = api.SimyoClient(self.session, "0600000000", "secret")
-        second = api.SimyoClient(self.session, "0600000000", "secret")
-        self.assertNotEqual(first.device_id, second.device_id)
 
     async def test_non_json_response(self) -> None:
         self.answers = [web.Response(status=502, text="<html>Bad gateway</html>")]
