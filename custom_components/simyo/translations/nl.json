@@ -1,0 +1,40 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Verbinden met Simyo",
+        "description": "Vul je Mijn Simyo-telefoonnummer en wachtwoord in.",
+        "data": {
+          "phone_number": "Telefoonnummer",
+          "password": "Wachtwoord"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Opnieuw aanmelden bij Simyo",
+        "description": "Vul het wachtwoord voor {phone_number} in.",
+        "data": {
+          "password": "Wachtwoord"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Ongeldig telefoonnummer of wachtwoord.",
+      "cannot_connect": "Verbinden met Simyo is mislukt."
+    },
+    "abort": {
+      "already_configured": "Dit telefoonnummer is al ingesteld."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "balance": { "name": "Beltegoed" },
+      "data_used": { "name": "Dataverbruik" },
+      "data_remaining": { "name": "Resterende data" },
+      "voice_used": { "name": "Verbruikte belminuten" },
+      "voice_remaining": { "name": "Resterende belminuten" },
+      "sms_used": { "name": "Verbruikte sms'jes" },
+      "sms_remaining": { "name": "Resterende sms'jes" },
+      "out_of_bundle_costs": { "name": "Kosten buiten de bundel" }
+    }
+  }
+}
