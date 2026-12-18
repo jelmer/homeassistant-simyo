@@ -1,7 +1,7 @@
 # Home Assistant Simyo integration
 
 A custom Home Assistant integration that polls the [Mijn Simyo](https://mijn.simyo.nl/)
-app API and exposes balance, data, voice, SMS, and out-of-bundle costs as sensors.
+app API and exposes balance, data, voice, and out-of-bundle costs as sensors.
 
 ## Status
 
@@ -12,10 +12,10 @@ integration may break if they change it.
 
 It logs in with `POST /v1/sessions`, and reads the prepaid balance from
 `GET /v1/overview/prepaid` and usage from `POST /v2/usage.aggregated`. The
-exact JSON shape of those responses was not available at build time. The
-sensor platform therefore probes a few likely field paths. If a sensor stays `unknown`,
-enable debug logging for the integration, find the right field in the logged
-payload, and open an issue (or patch `sensor.py`).
+fields it reads were taken from the responses for one prepaid account with a
+data bundle. If a sensor stays `unknown` or fails on your account, run the
+check script below with `--show-data`, find the right field in the payload,
+and open an issue (or patch `sensor.py`).
 
 ## Installation
 
@@ -39,10 +39,13 @@ restart.
 | Sensor | Source endpoint |
 | ------ | --------------- |
 | Balance | `v1/overview/prepaid` |
-| Data used / remaining | `v2/usage.aggregated` |
-| Voice minutes used / remaining | `v2/usage.aggregated` |
-| SMS used / remaining | `v2/usage.aggregated` |
+| Data used / remaining | `v1/overview/prepaid` (the data bundle) |
+| Voice used | `v2/usage.aggregated` |
 | Out-of-bundle costs | `v2/usage.aggregated` |
+
+Voice used and out-of-bundle costs cover the current calendar month. Without
+a data bundle, data used is this month's usage and data remaining stays
+`unknown`. Simyo does not report remaining minutes or SMS counts.
 
 The balance only exists for prepaid numbers. On a subscription the balance
 sensor stays `unknown` and the other sensors keep working.

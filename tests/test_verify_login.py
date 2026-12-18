@@ -82,11 +82,30 @@ class FetchTests(ClientTestCase):
 
 class SensorValuesTests(unittest.TestCase):
     def test_values(self) -> None:
-        values = sensor_values(
-            {"balance": {"creditBalance": {"amount": 7.5}}, "usage": {}}
+        self.assertEqual(
+            {
+                "balance": 7.5,
+                "data_used": 100,
+                "data_remaining": 900,
+                "voice_used": None,
+                "out_of_bundle_costs": None,
+            },
+            sensor_values(
+                {
+                    "balance": {
+                        "result": {
+                            "balance": 7.5,
+                            "dataBundle": {
+                                "used": "100",
+                                "total": "1000",
+                                "isInfiniteBundle": False,
+                            },
+                        }
+                    },
+                    "usage": {},
+                }
+            ),
         )
-        self.assertEqual(7.5, values["balance"])
-        self.assertIsNone(values["data_used"])
 
     def test_missing_balance(self) -> None:
         self.assertIsNone(sensor_values({"balance": None, "usage": {}})["balance"])
