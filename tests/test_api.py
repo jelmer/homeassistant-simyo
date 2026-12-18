@@ -106,3 +106,25 @@ class GetTests(ClientTestCase):
         with self.assertRaises(api.SimyoApiError) as cm:
             await self.client.get_balance()
         self.assertEqual("GET balance returned invalid JSON (200)", str(cm.exception))
+
+
+class LoginErrorClassTests(ClientTestCase):
+    async def test_client_outdated(self) -> None:
+        self.answers = [web.json_response({}, status=426)]
+        with self.assertRaises(api.SimyoClientOutdatedError) as cm:
+            await self.client.login()
+        self.assertEqual("Login requires a newer client", str(cm.exception))
+
+    async def test_invalid_json(self) -> None:
+        self.answers = [web.Response(text="<html>Maintenance</html>")]
+        with self.assertRaises(api.SimyoUnexpectedResponseError) as cm:
+            await self.client.login()
+        self.assertEqual("Login returned invalid JSON (200)", str(cm.exception))
+
+    async def test_missing_session_token(self) -> None:
+        self.answers = [web.json_response({"result": {}})]
+        with self.assertRaises(api.SimyoUnexpectedResponseError) as cm:
+            await self.client.login()
+        self.assertEqual(
+            "Login response missing session token: {'result': {}}", str(cm.exception)
+        )

@@ -28,11 +28,21 @@ class SimyoApiError(Exception):
     """Raised on any other API failure."""
 
 
+class SimyoClientOutdatedError(SimyoApiError):
+    """Raised when Simyo no longer accepts the client version we report."""
+
+
+class SimyoUnexpectedResponseError(SimyoApiError):
+    """Raised when a response is not in the shape we know how to read."""
+
+
 async def _read_json(resp: aiohttp.ClientResponse, action: str) -> Any:
     try:
         return await resp.json(content_type=None)
     except ValueError as err:
-        raise SimyoApiError(f"{action} returned invalid JSON ({resp.status})") from err
+        raise SimyoUnexpectedResponseError(
+            f"{action} returned invalid JSON ({resp.status})"
+        ) from err
 
 
 class SimyoClient:
@@ -78,6 +88,8 @@ class SimyoClient:
             ) as resp:
                 if resp.status == 401 or resp.status == 403:
                     raise SimyoAuthError(await self._auth_error_message(resp))
+                if resp.status == 426:
+                    raise SimyoClientOutdatedError("Login requires a newer client")
                 data = await _read_json(resp, "Login")
                 if resp.status >= 400:
                     raise SimyoApiError(
@@ -90,7 +102,9 @@ class SimyoClient:
 
         token = self._extract_session_token(data)
         if not token:
-            raise SimyoApiError(f"Login response missing session token: {data}")
+            raise SimyoUnexpectedResponseError(
+                f"Login response missing session token: {data}"
+            )
         self._session_token = token
 
     @staticmethod

@@ -9,6 +9,12 @@ from homeassistant.config_entries import SOURCE_USER, ConfigEntries
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 
+from custom_components.simyo.api import (
+    SimyoApiError,
+    SimyoAuthError,
+    SimyoClientOutdatedError,
+    SimyoUnexpectedResponseError,
+)
 from custom_components.simyo.config_flow import SimyoConfigFlow
 from custom_components.simyo.const import CONF_PHONE_NUMBER, DOMAIN
 
@@ -24,17 +30,60 @@ class RecordingFlow(SimyoConfigFlow):
         self.logins.append((phone_number, password))
 
 
+class FailingFlow(SimyoConfigFlow):
+    """Config flow in which every login attempt fails with ``error``."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error = error
+
+    async def _validate(self, phone_number: str, password: str) -> None:
+        raise self.error
+
+
 class UserStepTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         config_dir = tempfile.TemporaryDirectory()
         self.addCleanup(config_dir.cleanup)
-        hass = HomeAssistant(config_dir.name)
-        hass.config_entries = ConfigEntries(hass, {})
-        self.flow = RecordingFlow()
-        self.flow.hass = hass
-        self.flow.handler = DOMAIN
-        self.flow.flow_id = "test"
-        self.flow.context = {"source": SOURCE_USER}
+        self.hass = HomeAssistant(config_dir.name)
+        self.hass.config_entries = ConfigEntries(self.hass, {})
+        self.flow = self.prepare(RecordingFlow())
+
+    def prepare[FlowT: SimyoConfigFlow](self, flow: FlowT) -> FlowT:
+        flow.hass = self.hass
+        flow.handler = DOMAIN
+        flow.flow_id = "test"
+        flow.context = {"source": SOURCE_USER}
+        return flow
+
+    async def login_error(self, error: Exception) -> dict[str, str] | None:
+        flow = self.prepare(FailingFlow(error))
+        result = await flow.async_step_user(
+            {CONF_PHONE_NUMBER: "0612345678", CONF_PASSWORD: "secret"}
+        )
+        return result["errors"]
+
+    async def test_invalid_auth(self) -> None:
+        self.assertEqual(
+            {"base": "invalid_auth"}, await self.login_error(SimyoAuthError("denied"))
+        )
+
+    async def test_cannot_connect(self) -> None:
+        self.assertEqual(
+            {"base": "cannot_connect"}, await self.login_error(SimyoApiError("down"))
+        )
+
+    async def test_client_update_required(self) -> None:
+        self.assertEqual(
+            {"base": "client_update_required"},
+            await self.login_error(SimyoClientOutdatedError("too old")),
+        )
+
+    async def test_unexpected_response(self) -> None:
+        self.assertEqual(
+            {"base": "unexpected_response"},
+            await self.login_error(SimyoUnexpectedResponseError("garbage")),
+        )
 
     async def test_phone_number_is_stripped(self) -> None:
         result = await self.flow.async_step_user(
