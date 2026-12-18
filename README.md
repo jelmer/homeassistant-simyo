@@ -29,6 +29,11 @@ The session is stored with the integration's configuration, so restarting
 Home Assistant does not need a new code. Treat backups of your configuration
 as confidential: they hold your password and that session.
 
+When Simyo ends the session, the integration logs in again by itself once. If
+that needs a new code or the password is refused, it stops trying and asks
+you to re-authenticate, rather than have Simyo send a code on every poll or
+restart.
+
 ## Sensors
 
 | Sensor | Source endpoint |
