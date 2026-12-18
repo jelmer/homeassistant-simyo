@@ -28,6 +28,13 @@ class SimyoApiError(Exception):
     """Raised on any other API failure."""
 
 
+async def _read_json(resp: aiohttp.ClientResponse, action: str) -> Any:
+    try:
+        return await resp.json(content_type=None)
+    except ValueError as err:
+        raise SimyoApiError(f"{action} returned invalid JSON ({resp.status})") from err
+
+
 class SimyoClient:
     """Minimal Simyo app-API client."""
 
@@ -69,11 +76,9 @@ class SimyoClient:
                 headers=self._headers(with_session=False),
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
-                data = await resp.json(content_type=None)
                 if resp.status == 401 or resp.status == 403:
-                    raise SimyoAuthError(
-                        data.get("message", "Authentication failed")
-                    )
+                    raise SimyoAuthError(await self._auth_error_message(resp))
+                data = await _read_json(resp, "Login")
                 if resp.status >= 400:
                     raise SimyoApiError(
                         f"Login failed ({resp.status}): {data}"
@@ -87,6 +92,17 @@ class SimyoClient:
         if not token:
             raise SimyoApiError(f"Login response missing session token: {data}")
         self._session_token = token
+
+    @staticmethod
+    async def _auth_error_message(resp: aiohttp.ClientResponse) -> str:
+        default = "Authentication failed"
+        try:
+            data = await resp.json(content_type=None)
+        except ValueError:
+            return default
+        if not isinstance(data, dict):
+            return default
+        return data.get("message", default)
 
     @staticmethod
     def _extract_session_token(data: Any) -> str | None:
@@ -110,19 +126,19 @@ class SimyoClient:
             async with self._session.get(
                 url, headers=self._headers(), timeout=REQUEST_TIMEOUT
             ) as resp:
-                data = await resp.json(content_type=None)
                 if resp.status == 401:
                     self._session_token = None
                     await self.login()
                     async with self._session.get(
                         url, headers=self._headers(), timeout=REQUEST_TIMEOUT
                     ) as retry:
-                        data = await retry.json(content_type=None)
+                        data = await _read_json(retry, f"GET {path}")
                         if retry.status >= 400:
                             raise SimyoApiError(
                                 f"GET {path} failed ({retry.status}): {data}"
                             )
                         return data
+                data = await _read_json(resp, f"GET {path}")
                 if resp.status >= 400:
                     raise SimyoApiError(f"GET {path} failed ({resp.status}): {data}")
                 return data
