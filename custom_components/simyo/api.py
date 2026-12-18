@@ -4,6 +4,10 @@ The Android app talks to ``https://appapi.simyo.nl/webapi/api``. Login takes a
 phone number and password and returns a session token, which is then sent on
 subsequent calls in the ``X-Session-Token`` header.
 
+With two-factor authentication enabled, the token from login only allows
+submitting the code Simyo sent. Verifying the code returns the real session
+token.
+
 Endpoints under ``v1`` report failures through the HTTP status. Endpoints
 under ``v2`` answer 200 and put an ``error`` object in the body instead.
 """
@@ -36,9 +40,24 @@ _BAD_SESSION = (
     "missing sessionToken",
 )
 
+_MFA_PENDING = "PENDING_VERIFICATION"
+_MFA_VERIFIED = (None, "ACTIVE", "DISABLED_BY_CUSTOMER", "VERIFIED")
+
 
 class SimyoAuthError(Exception):
     """Raised when the credentials are rejected."""
+
+
+class SimyoMfaRequiredError(SimyoAuthError):
+    """Raised when a login has to be completed with a verification code."""
+
+
+class SimyoInvalidCodeError(SimyoAuthError):
+    """Raised when a verification code is rejected."""
+
+
+class SimyoChallengeExpiredError(SimyoAuthError):
+    """Raised when there is no login left to verify a code against."""
 
 
 class SimyoApiError(Exception):
@@ -105,6 +124,7 @@ class SimyoClient:
         self._password = password
         self._device_id = device_id
         self._session_token: str | None = None
+        self._challenge_token: str | None = None
         self._balance_failed = False
 
     @property
@@ -157,7 +177,13 @@ class SimyoClient:
             raise SimyoApiError(f"{action} transport error: {err}") from err
 
     async def login(self) -> None:
-        """Authenticate and store the session token."""
+        """Authenticate and store the session token.
+
+        Raises SimyoMfaRequiredError if Simyo sent a verification code, which
+        then has to be passed to verify_code().
+        """
+        self._session_token = None
+        self._challenge_token = None
         status, body = await self._request(
             "POST",
             "v1/sessions",
@@ -174,16 +200,59 @@ class SimyoClient:
         if status >= 300 or _error(data) is not None:
             _LOGGER.debug("Login failed (%s): %s", status, data)
             raise SimyoApiError(f"Login failed ({status})")
+        self._accept_session(data, "Login")
 
+    async def verify_code(self, code: str) -> None:
+        """Complete a login with the verification code Simyo sent."""
+        if not self._challenge_token:
+            raise SimyoChallengeExpiredError("No login is waiting for a code")
+        if len(code) != 6 or not code.isascii() or not code.isdigit():
+            raise SimyoInvalidCodeError("Verification codes have six digits")
+        status, body = await self._request(
+            "POST",
+            "v2/security.verifyOTP",
+            "Verification",
+            # rememberMe makes Simyo skip the code for this device id next time.
+            payload={"rememberMe": True, "token": code},
+            token=self._challenge_token,
+        )
+        if status == 401 or status == 403:
+            self._challenge_token = None
+            raise SimyoChallengeExpiredError("Verification session expired")
+        data = _parse_json(body, "Verification", status)
+        if _has_error(data, _BAD_SESSION):
+            self._challenge_token = None
+            raise SimyoChallengeExpiredError("Verification session expired")
+        if status == 400 or _error(data) is not None:
+            raise SimyoInvalidCodeError("Verification code rejected")
+        if status >= 300:
+            _LOGGER.debug("Verification failed (%s): %s", status, data)
+            raise SimyoApiError(f"Verification failed ({status})")
+        self._accept_session(data, "Verification")
+
+    def _accept_session(self, data: Any, action: str) -> None:
         token = self._extract_session_token(data)
         if not token:
             # Only the keys: an unrecognised field may hold the token.
             _LOGGER.debug(
-                "Login response missing session token; fields: %s",
+                "%s response missing session token; fields: %s",
+                action,
                 sorted(data) if isinstance(data, dict) else type(data).__name__,
             )
-            raise SimyoUnexpectedResponseError("Login response missing session token")
+            raise SimyoUnexpectedResponseError(
+                f"{action} response missing session token"
+            )
+        mfa_status = _result(data).get("mfaStatus")
+        if mfa_status == _MFA_PENDING:
+            self._challenge_token = token
+            raise SimyoMfaRequiredError("Verification code required")
+        if mfa_status not in _MFA_VERIFIED:
+            # Never use a token as a session without knowing what it allows.
+            raise SimyoUnexpectedResponseError(
+                f"{action} response has unknown mfaStatus {mfa_status!r}"
+            )
         self._session_token = token
+        self._challenge_token = None
 
     @staticmethod
     def _auth_error_message(body: bytes) -> str:

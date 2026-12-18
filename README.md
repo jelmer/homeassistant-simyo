@@ -23,6 +23,7 @@ payload, and open an issue (or patch `sensor.py`).
 2. Restart Home Assistant.
 3. Go to **Settings → Devices & Services → Add Integration** and pick **Simyo**.
 4. Enter your Simyo phone number (e.g. `0612345678`) and your Mijn Simyo password.
+5. If two-factor authentication is enabled for your account, enter the code Simyo sends you.
 
 ## Sensors
 
