@@ -20,6 +20,7 @@ from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
+from custom_components.simyo import config_flow
 from custom_components.simyo.api import (
     SimyoApiError,
     SimyoAuthError,
@@ -139,6 +140,21 @@ class UserStepTests(FlowTestCase):
         self.assertEqual("user", result["step_id"])
         return result["errors"]
 
+    async def test_api_failure_is_logged(self) -> None:
+        with self.assertLogs(config_flow._LOGGER, "WARNING") as logs:
+            await self.login_error(SimyoUnexpectedResponseError("Login failed (500)"))
+        self.assertEqual(
+            [
+                f"WARNING:{config_flow.__name__}:"
+                + "Simyo login failed: Login failed (500)"
+            ],
+            logs.output,
+        )
+
+    async def test_rejected_credentials_are_not_logged(self) -> None:
+        with self.assertNoLogs(config_flow._LOGGER, "WARNING"):
+            await self.login_error(SimyoAuthError("denied"))
+
     async def test_invalid_auth(self) -> None:
         self.assertEqual(
             {"base": "invalid_auth"}, await self.login_error(SimyoAuthError("denied"))
@@ -244,6 +260,23 @@ class MfaStepTests(FlowTestCase):
         self.assertEqual({"base": "cannot_connect"}, result["errors"])
         result = await flow.async_step_mfa({CONF_VERIFICATION_CODE: "111111"})
         self.assertEqual(FlowResultType.CREATE_ENTRY, result["type"])
+
+    async def test_verification_failure_is_logged(self) -> None:
+        flow = await self.start([SimyoApiError("Verification failed (503)")])
+        with self.assertLogs(config_flow._LOGGER, "WARNING") as logs:
+            await flow.async_step_mfa({CONF_VERIFICATION_CODE: "111111"})
+        self.assertEqual(
+            [
+                f"WARNING:{config_flow.__name__}:"
+                + "Simyo verification failed: Verification failed (503)"
+            ],
+            logs.output,
+        )
+
+    async def test_rejected_code_is_not_logged(self) -> None:
+        flow = await self.start([SimyoInvalidCodeError("rejected")])
+        with self.assertNoLogs(config_flow._LOGGER, "WARNING"):
+            await flow.async_step_mfa({CONF_VERIFICATION_CODE: "111111"})
 
     async def test_rate_limit_can_be_retried(self) -> None:
         flow = await self.start([SimyoRateLimitError("slow down"), None])
