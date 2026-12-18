@@ -19,7 +19,9 @@
     },
     "error": {
       "invalid_auth": "Invalid phone number or password.",
-      "cannot_connect": "Failed to connect to Simyo."
+      "cannot_connect": "Failed to connect to Simyo.",
+      "client_update_required": "Simyo no longer accepts the app version this integration reports. Update the integration.",
+      "unexpected_response": "Simyo returned a response this integration does not understand. Check the logs for details."
     },
     "abort": {
       "already_configured": "This phone number is already configured."

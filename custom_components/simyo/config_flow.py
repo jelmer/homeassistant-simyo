@@ -11,7 +11,13 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import SimyoApiError, SimyoAuthError, SimyoClient
+from .api import (
+    SimyoApiError,
+    SimyoAuthError,
+    SimyoClient,
+    SimyoClientOutdatedError,
+    SimyoUnexpectedResponseError,
+)
 from .const import CONF_PHONE_NUMBER, DOMAIN
 
 STEP_USER_SCHEMA = vol.Schema(
@@ -44,6 +50,10 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self._validate(phone_number, user_input[CONF_PASSWORD])
             except SimyoAuthError:
                 errors["base"] = "invalid_auth"
+            except SimyoClientOutdatedError:
+                errors["base"] = "client_update_required"
+            except SimyoUnexpectedResponseError:
+                errors["base"] = "unexpected_response"
             except SimyoApiError:
                 errors["base"] = "cannot_connect"
             else:
@@ -72,6 +82,10 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
                 await self._validate(phone_number, user_input[CONF_PASSWORD])
             except SimyoAuthError:
                 errors["base"] = "invalid_auth"
+            except SimyoClientOutdatedError:
+                errors["base"] = "client_update_required"
+            except SimyoUnexpectedResponseError:
+                errors["base"] = "unexpected_response"
             except SimyoApiError:
                 errors["base"] = "cannot_connect"
             else:
