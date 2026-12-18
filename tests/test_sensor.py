@@ -52,3 +52,13 @@ class SensorTests(unittest.IsolatedAsyncioTestCase):
         sensor = self.sensor("balance")
         self.assertEqual(7.5, sensor.native_value)
         self.assertIsNone(sensor.extra_state_attributes)
+
+    async def test_balance_from_credit_balance(self) -> None:
+        self.coordinator.data = {
+            "balance": {"creditBalance": {"amount": 0, "currencyType": "EUR"}}
+        }
+        self.assertEqual(0, self.sensor("balance").native_value)
+
+    async def test_balance_unavailable(self) -> None:
+        self.coordinator.data = {"balance": None, "usage": {}}
+        self.assertIsNone(self.sensor("balance").native_value)
