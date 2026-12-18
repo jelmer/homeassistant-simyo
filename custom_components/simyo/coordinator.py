@@ -29,8 +29,10 @@ class SimyoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
-            return await self.client.fetch_all()
+            data = await self.client.fetch_all()
         except SimyoAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except SimyoApiError as err:
             raise UpdateFailed(str(err)) from err
+        _LOGGER.debug("Fetched %s", data)
+        return data

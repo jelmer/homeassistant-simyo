@@ -2,9 +2,7 @@
 
 The structure of the Simyo balance/usage payloads is not formally documented,
 so the sensor entities defined here probe a number of plausible field paths
-and surface whichever one is present. Anything else from the response is
-exposed under ``extra_state_attributes`` so users can build template sensors
-for fields that don't yet have a first-class entity.
+and surface whichever one is present.
 """
 
 from __future__ import annotations
@@ -226,11 +224,3 @@ class SimyoSensor(CoordinatorEntity[SimyoCoordinator], SensorEntity):
         if section is None:
             return None
         return self.entity_description.value_fn(section)
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Expose the raw section payload to make unmapped fields accessible."""
-        section = self.coordinator.data.get(self.entity_description.section)
-        if not isinstance(section, dict):
-            return None
-        return {"raw": section}

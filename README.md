@@ -14,10 +14,9 @@ The login endpoint (`POST /sessions`) and the `balance` and `usage` endpoints
 are confirmed to exist and respond to the headers and authentication scheme
 this integration uses. The exact JSON shape of the `balance` and `usage`
 responses, however, was not available at build time. The sensor platform
-therefore probes a few likely field paths and exposes the raw payload of each
-section under the `raw` attribute of the corresponding sensor — so if a
-sensor stays `unknown`, look at the attribute, find the right field, and open
-an issue (or patch `sensor.py`).
+therefore probes a few likely field paths. If a sensor stays `unknown`,
+enable debug logging for the integration, find the right field in the logged
+payload, and open an issue (or patch `sensor.py`).
 
 ## Installation
 
@@ -36,9 +35,9 @@ an issue (or patch `sensor.py`).
 | SMS used / remaining | `usage` |
 | Out-of-bundle costs | `usage` |
 
-Each sensor also publishes the full raw section payload as the `raw`
-attribute, which is useful for debugging or for building template sensors on
-fields that aren't yet mapped.
+The raw payloads are not published as sensor attributes, since attributes are
+recorded in the history database and visible to every user of the Home
+Assistant instance. They are written to the log at debug level instead.
 
 ## Polling
 
