@@ -11,6 +11,7 @@ used here.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import aiohttp
@@ -18,6 +19,8 @@ import aiohttp
 from .const import API_BASE, CLIENT_PLATFORM, CLIENT_VERSION, USER_AGENT
 
 REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=30)
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class SimyoAuthError(Exception):
@@ -93,9 +96,8 @@ class SimyoClient:
                     raise SimyoClientOutdatedError("Login requires a newer client")
                 data = await _read_json(resp, "Login")
                 if resp.status >= 300:
-                    raise SimyoApiError(
-                        f"Login failed ({resp.status}): {data}"
-                    )
+                    _LOGGER.debug("Login failed (%s): %s", resp.status, data)
+                    raise SimyoApiError(f"Login failed ({resp.status})")
         except TimeoutError as err:
             raise SimyoApiError("Login timed out") from err
         except aiohttp.ClientError as err:
@@ -103,9 +105,12 @@ class SimyoClient:
 
         token = self._extract_session_token(data)
         if not token:
-            raise SimyoUnexpectedResponseError(
-                f"Login response missing session token: {data}"
+            # Only the keys: an unrecognised field may hold the token.
+            _LOGGER.debug(
+                "Login response missing session token; fields: %s",
+                sorted(data) if isinstance(data, dict) else type(data).__name__,
             )
+            raise SimyoUnexpectedResponseError("Login response missing session token")
         self._session_token = token
 
     @staticmethod
@@ -155,13 +160,15 @@ class SimyoClient:
                     ) as retry:
                         data = await _read_json(retry, f"GET {path}")
                         if retry.status >= 300:
-                            raise SimyoApiError(
-                                f"GET {path} failed ({retry.status}): {data}"
+                            _LOGGER.debug(
+                                "GET %s failed (%s): %s", path, retry.status, data
                             )
+                            raise SimyoApiError(f"GET {path} failed ({retry.status})")
                         return data
                 data = await _read_json(resp, f"GET {path}")
                 if resp.status >= 300:
-                    raise SimyoApiError(f"GET {path} failed ({resp.status}): {data}")
+                    _LOGGER.debug("GET %s failed (%s): %s", path, resp.status, data)
+                    raise SimyoApiError(f"GET {path} failed ({resp.status})")
                 return data
         except TimeoutError as err:
             raise SimyoApiError(f"GET {path} timed out") from err

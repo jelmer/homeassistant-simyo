@@ -125,8 +125,71 @@ class LoginErrorClassTests(ClientTestCase):
         self.answers = [web.json_response({"result": {}})]
         with self.assertRaises(api.SimyoUnexpectedResponseError) as cm:
             await self.client.login()
+        self.assertEqual("Login response missing session token", str(cm.exception))
+
+
+class ErrorMessageTests(ClientTestCase):
+    def debug_log(self, message: str) -> list[str]:
+        return [f"DEBUG:{api.__name__}:{message}"]
+
+    async def test_login_failure(self) -> None:
+        self.answers = [web.json_response({"phoneNumber": "0600000000"}, status=500)]
+        with (
+            self.assertLogs(api._LOGGER, "DEBUG") as logs,
+            self.assertRaises(api.SimyoApiError) as cm,
+        ):
+            await self.client.login()
+        self.assertEqual("Login failed (500)", str(cm.exception))
         self.assertEqual(
-            "Login response missing session token: {'result': {}}", str(cm.exception)
+            self.debug_log("Login failed (500): {'phoneNumber': '0600000000'}"),
+            logs.output,
+        )
+
+    async def test_login_without_session_token(self) -> None:
+        self.answers = [web.json_response({"accessToken": "secret-token"})]
+        with (
+            self.assertLogs(api._LOGGER, "DEBUG") as logs,
+            self.assertRaises(api.SimyoApiError) as cm,
+        ):
+            await self.client.login()
+        self.assertEqual("Login response missing session token", str(cm.exception))
+        self.assertEqual(
+            self.debug_log(
+                "Login response missing session token; fields: ['accessToken']"
+            ),
+            logs.output,
+        )
+
+    async def test_get_failure(self) -> None:
+        self.client._session_token = "token"
+        self.answers = [web.json_response({"account": "private"}, status=500)]
+        with (
+            self.assertLogs(api._LOGGER, "DEBUG") as logs,
+            self.assertRaises(api.SimyoApiError) as cm,
+        ):
+            await self.client.get_balance()
+        self.assertEqual("GET balance failed (500)", str(cm.exception))
+        self.assertEqual(
+            self.debug_log("GET balance failed (500): {'account': 'private'}"),
+            logs.output,
+        )
+
+    async def test_get_failure_after_relogin(self) -> None:
+        self.client._session_token = "expired"
+        self.answers = [
+            web.json_response({}, status=401),
+            web.json_response({"sessionToken": "new"}),
+            web.json_response({"account": "private"}, status=500),
+        ]
+        with (
+            self.assertLogs(api._LOGGER, "DEBUG") as logs,
+            self.assertRaises(api.SimyoApiError) as cm,
+        ):
+            await self.client.get_balance()
+        self.assertEqual("GET balance failed (500)", str(cm.exception))
+        self.assertEqual(
+            self.debug_log("GET balance failed (500): {'account': 'private'}"),
+            logs.output,
         )
 
 
@@ -138,7 +201,7 @@ class RedirectTests(ClientTestCase):
         self.answers = [self.redirect(), web.json_response({"sessionToken": "token"})]
         with self.assertRaises(api.SimyoApiError) as cm:
             await self.client.login()
-        self.assertEqual("Login failed (302): {}", str(cm.exception))
+        self.assertEqual("Login failed (302)", str(cm.exception))
         self.assertEqual(1, len(self.answers))
 
     async def test_get(self) -> None:
@@ -146,7 +209,7 @@ class RedirectTests(ClientTestCase):
         self.answers = [self.redirect(), web.json_response({"balance": 7.5})]
         with self.assertRaises(api.SimyoApiError) as cm:
             await self.client.get_balance()
-        self.assertEqual("GET balance failed (302): {}", str(cm.exception))
+        self.assertEqual("GET balance failed (302)", str(cm.exception))
         self.assertEqual(1, len(self.answers))
 
     async def test_get_after_relogin(self) -> None:
@@ -159,7 +222,7 @@ class RedirectTests(ClientTestCase):
         ]
         with self.assertRaises(api.SimyoApiError) as cm:
             await self.client.get_balance()
-        self.assertEqual("GET balance failed (302): {}", str(cm.exception))
+        self.assertEqual("GET balance failed (302)", str(cm.exception))
         self.assertEqual(1, len(self.answers))
 
 
