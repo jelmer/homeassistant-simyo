@@ -10,7 +10,13 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import SimyoClient
-from .const import CONF_DEVICE_ID, CONF_PHONE_NUMBER, CONF_SESSION_TOKEN, DOMAIN
+from .const import (
+    CONF_DEVICE_ID,
+    CONF_PHONE_NUMBER,
+    CONF_RELOGIN_BLOCKED,
+    CONF_SESSION_TOKEN,
+    DOMAIN,
+)
 from .coordinator import SimyoCoordinator
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
@@ -41,6 +47,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.data[CONF_PASSWORD],
         ensure_device_id(hass, entry),
         entry.data.get(CONF_SESSION_TOKEN),
+        relogin_blocked=entry.data.get(CONF_RELOGIN_BLOCKED, False),
     )
     # No login here: the stored session is tried first, and the first refresh
     # reports a rejected login or an unreachable API.

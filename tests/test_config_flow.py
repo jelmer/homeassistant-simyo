@@ -35,6 +35,7 @@ from custom_components.simyo.config_flow import SimyoConfigFlow
 from custom_components.simyo.const import (
     CONF_DEVICE_ID,
     CONF_PHONE_NUMBER,
+    CONF_RELOGIN_BLOCKED,
     CONF_SESSION_TOKEN,
     CONF_VERIFICATION_CODE,
     DOMAIN,
@@ -183,6 +184,7 @@ class UserStepTests(FlowTestCase):
                 CONF_PASSWORD: "secret",
                 CONF_DEVICE_ID: flow._device_id,
                 CONF_SESSION_TOKEN: "session",
+                CONF_RELOGIN_BLOCKED: False,
             },
             result["data"],
         )
@@ -217,6 +219,7 @@ class MfaStepTests(FlowTestCase):
                 CONF_PASSWORD: "secret",
                 CONF_DEVICE_ID: flow._device_id,
                 CONF_SESSION_TOKEN: "verified",
+                CONF_RELOGIN_BLOCKED: False,
             },
             result["data"],
         )
@@ -275,6 +278,7 @@ class ReauthTests(FlowTestCase):
                 CONF_PASSWORD: "old",
                 CONF_DEVICE_ID: "device",
                 CONF_SESSION_TOKEN: "expired",
+                CONF_RELOGIN_BLOCKED: True,
             },
             discovery_keys=MappingProxyType({}),
             domain=DOMAIN,
@@ -326,6 +330,7 @@ class ReauthTests(FlowTestCase):
                 CONF_PASSWORD: "new",
                 CONF_DEVICE_ID: "device",
                 CONF_SESSION_TOKEN: "session",
+                CONF_RELOGIN_BLOCKED: False,
             },
             dict(self.entry.data),
         )
@@ -344,3 +349,4 @@ class ReauthTests(FlowTestCase):
         self.assertEqual("reauth_successful", result["reason"])
         self.assertEqual("new", self.entry.data[CONF_PASSWORD])
         self.assertEqual("verified", self.entry.data[CONF_SESSION_TOKEN])
+        self.assertFalse(self.entry.data[CONF_RELOGIN_BLOCKED])

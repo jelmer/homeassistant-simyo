@@ -13,7 +13,11 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.simyo.api import SimyoApiError, SimyoAuthError, SimyoClient
-from custom_components.simyo.const import CONF_PHONE_NUMBER, CONF_SESSION_TOKEN
+from custom_components.simyo.const import (
+    CONF_PHONE_NUMBER,
+    CONF_RELOGIN_BLOCKED,
+    CONF_SESSION_TOKEN,
+)
 from custom_components.simyo.coordinator import SimyoCoordinator
 
 from .common import add_entry
@@ -25,10 +29,12 @@ class ScriptedClient(SimyoClient):
     def __init__(self, session: aiohttp.ClientSession, token: str | None) -> None:
         super().__init__(session, "0600000000", "secret", "device", token)
         self.next_token: str | None = token
+        self.next_relogin_blocked = False
         self.error: Exception | None = None
 
     async def fetch_all(self) -> dict[str, Any]:
         self._session_token = self.next_token
+        self._relogin_blocked = self.next_relogin_blocked
         if self.error is not None:
             raise self.error
         return {"balance": {"balance": 7.5}, "usage": {}}
@@ -43,7 +49,12 @@ class SessionTokenTests(unittest.IsolatedAsyncioTestCase):
         session = aiohttp.ClientSession()
         self.addAsyncCleanup(session.close)
         self.entry = add_entry(
-            self.hass, {CONF_PHONE_NUMBER: "0600000000", CONF_SESSION_TOKEN: "old"}
+            self.hass,
+            {
+                CONF_PHONE_NUMBER: "0600000000",
+                CONF_SESSION_TOKEN: "old",
+                CONF_RELOGIN_BLOCKED: False,
+            },
         )
         self.client = ScriptedClient(session, "old")
         self.coordinator = SimyoCoordinator(self.hass, self.client, self.entry)
@@ -60,7 +71,11 @@ class SessionTokenTests(unittest.IsolatedAsyncioTestCase):
         self.client.next_token = "new"
         await self.coordinator._async_update_data()
         self.assertEqual(
-            {CONF_PHONE_NUMBER: "0600000000", CONF_SESSION_TOKEN: "new"},
+            {
+                CONF_PHONE_NUMBER: "0600000000",
+                CONF_SESSION_TOKEN: "new",
+                CONF_RELOGIN_BLOCKED: False,
+            },
             dict(self.entry.data),
         )
 
@@ -74,11 +89,16 @@ class SessionTokenTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rejected_session_is_forgotten(self) -> None:
         self.client.next_token = None
+        self.client.next_relogin_blocked = True
         self.client.error = SimyoAuthError("code required")
         with self.assertRaises(ConfigEntryAuthFailed) as cm:
             await self.coordinator._async_update_data()
         self.assertEqual("code required", str(cm.exception))
         self.assertEqual(
-            {CONF_PHONE_NUMBER: "0600000000", CONF_SESSION_TOKEN: None},
+            {
+                CONF_PHONE_NUMBER: "0600000000",
+                CONF_SESSION_TOKEN: None,
+                CONF_RELOGIN_BLOCKED: True,
+            },
             dict(self.entry.data),
         )

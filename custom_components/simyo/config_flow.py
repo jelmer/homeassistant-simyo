@@ -24,6 +24,7 @@ from .api import (
 from .const import (
     CONF_DEVICE_ID,
     CONF_PHONE_NUMBER,
+    CONF_RELOGIN_BLOCKED,
     CONF_SESSION_TOKEN,
     CONF_VERIFICATION_CODE,
     DOMAIN,
@@ -85,7 +86,11 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
         return self._finish(client, data), {}
 
     def _finish(self, client: SimyoClient, data: dict[str, Any]) -> ConfigFlowResult:
-        data = {**data, CONF_SESSION_TOKEN: client.session_token}
+        data = {
+            **data,
+            CONF_SESSION_TOKEN: client.session_token,
+            CONF_RELOGIN_BLOCKED: client.relogin_blocked,
+        }
         if self.source == SOURCE_REAUTH:
             return self.async_update_reload_and_abort(
                 self._get_reauth_entry(), data=data

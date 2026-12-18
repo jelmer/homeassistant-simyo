@@ -717,3 +717,99 @@ class SessionTokenTests(ClientTestCase):
         with self.assertRaises(api.SimyoAuthError):
             await self.client.get_balance()
         self.assertIsNone(self.client.session_token)
+
+
+class ReloginBlockTests(ClientTestCase):
+    def pending(self) -> web.Response:
+        return web.json_response(
+            {"sessionToken": "challenge", "mfaStatus": "PENDING_VERIFICATION"}
+        )
+
+    async def test_blocked_once_a_code_is_needed(self) -> None:
+        self.client._session_token = "expired"
+        self.answers = [web.json_response({}, status=401), self.pending()]
+        with self.assertRaises(api.SimyoMfaRequiredError):
+            await self.client.fetch_all()
+        self.assertTrue(self.client.relogin_blocked)
+        with self.assertRaises(api.SimyoAuthError) as cm:
+            await self.client.fetch_all()
+        self.assertEqual("Reauthentication required", str(cm.exception))
+        self.assertEqual(
+            ["/v1/overview/prepaid", "/v1/sessions"], [r.path for r in self.requests]
+        )
+
+    async def test_blocked_once_credentials_are_refused(self) -> None:
+        self.answers = [web.json_response({"message": "Wrong password"}, status=401)]
+        with self.assertRaises(api.SimyoAuthError) as cm:
+            await self.client.fetch_all()
+        self.assertEqual("Wrong password", str(cm.exception))
+        self.assertTrue(self.client.relogin_blocked)
+        with self.assertRaises(api.SimyoAuthError) as cm:
+            await self.client.fetch_all()
+        self.assertEqual("Reauthentication required", str(cm.exception))
+        self.assertEqual(1, len(self.requests))
+
+    async def test_not_blocked_by_an_unreachable_api(self) -> None:
+        self.answers = [
+            web.json_response({"code": 503}, status=503),
+            web.json_response({"sessionToken": "new"}),
+            web.json_response({"balance": 7.5}),
+            web.json_response({}),
+        ]
+        with self.assertRaises(api.SimyoApiError):
+            await self.client.get_balance()
+        self.assertFalse(self.client.relogin_blocked)
+        await self.client.fetch_all()
+        self.assertEqual("new", self.client.session_token)
+
+    async def test_not_blocked_by_a_successful_relogin(self) -> None:
+        self.client._session_token = "expired"
+        self.answers = [
+            web.json_response({}, status=401),
+            web.json_response({"sessionToken": "new"}),
+            web.json_response({"balance": 7.5}),
+            web.json_response({}),
+        ]
+        await self.client.fetch_all()
+        self.assertFalse(self.client.relogin_blocked)
+
+    async def test_restored_block_prevents_login(self) -> None:
+        client = api.SimyoClient(
+            self.session, "0600000000", "secret", "device", relogin_blocked=True
+        )
+        with self.assertRaises(api.SimyoAuthError) as cm:
+            await client.fetch_all()
+        self.assertEqual("Reauthentication required", str(cm.exception))
+        self.assertEqual([], self.requests)
+
+    async def test_restored_block_still_allows_the_stored_session(self) -> None:
+        client = api.SimyoClient(
+            self.session,
+            "0600000000",
+            "secret",
+            "device",
+            "token",
+            relogin_blocked=True,
+        )
+        self.answers = [web.json_response({"balance": 7.5}), web.json_response({})]
+        await client.fetch_all()
+        self.assertEqual(["token", "token"], [r.session_token for r in self.requests])
+
+    async def test_cleared_by_a_login_from_the_user(self) -> None:
+        client = api.SimyoClient(
+            self.session, "0600000000", "secret", "device", relogin_blocked=True
+        )
+        self.answers = [web.json_response({"sessionToken": "new"})]
+        await client.login()
+        self.assertFalse(client.relogin_blocked)
+
+    async def test_cleared_by_a_verified_code(self) -> None:
+        client = api.SimyoClient(
+            self.session, "0600000000", "secret", "device", relogin_blocked=True
+        )
+        self.answers = [self.pending(), web.json_response({"token": "verified"})]
+        with self.assertRaises(api.SimyoMfaRequiredError):
+            await client.login()
+        self.assertTrue(client.relogin_blocked)
+        await client.verify_code("123456")
+        self.assertFalse(client.relogin_blocked)

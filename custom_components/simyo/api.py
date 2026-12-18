@@ -119,6 +119,8 @@ class SimyoClient:
         password: str,
         device_id: str,
         session_token: str | None = None,
+        *,
+        relogin_blocked: bool = False,
     ) -> None:
         self._session = session
         self._phone_number = phone_number
@@ -126,6 +128,7 @@ class SimyoClient:
         self._device_id = device_id
         self._session_token = session_token
         self._challenge_token: str | None = None
+        self._relogin_blocked = relogin_blocked
         self._balance_failed = False
 
     @property
@@ -144,6 +147,16 @@ class SimyoClient:
         verification code.
         """
         return self._session_token
+
+    @property
+    def relogin_blocked(self) -> bool:
+        """Whether logging in is left to the user until login() succeeds.
+
+        Set once an automatic login is refused or needs a verification code:
+        trying again would only have Simyo send more codes. Worth keeping
+        across restarts for the same reason.
+        """
+        return self._relogin_blocked
 
     def _headers(self, token: str | None) -> dict[str, str]:
         headers = {
@@ -263,6 +276,17 @@ class SimyoClient:
             )
         self._session_token = token
         self._challenge_token = None
+        self._relogin_blocked = False
+
+    async def _relogin(self) -> None:
+        """Log in without a user around to enter a verification code."""
+        if self._relogin_blocked:
+            raise SimyoAuthError("Reauthentication required")
+        try:
+            await self.login()
+        except SimyoAuthError:
+            self._relogin_blocked = True
+            raise
 
     @staticmethod
     def _auth_error_message(body: bytes) -> str:
@@ -287,12 +311,12 @@ class SimyoClient:
 
     async def _fetch(self, method: str, path: str, payload: Any = None) -> Any:
         if not self._session_token:
-            await self.login()
+            await self._relogin()
         action = f"{method} {path}"
         status, data = await self._fetch_once(method, path, action, payload)
         if status == 401 or status == 403 or _has_error(data, _BAD_SESSION):
             self._session_token = None
-            await self.login()
+            await self._relogin()
             status, data = await self._fetch_once(method, path, action, payload)
         if status >= 300 or _error(data) is not None:
             _LOGGER.debug("%s failed (%s): %s", action, status, data)
