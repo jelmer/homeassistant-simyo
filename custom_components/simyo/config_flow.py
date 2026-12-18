@@ -6,10 +6,11 @@ from collections.abc import Mapping
 from typing import Any
 from uuid import uuid4
 
+import aiohttp
 import voluptuous as vol
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .api import (
     SimyoApiError,
@@ -57,13 +58,18 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         super().__init__()
         self._device_id = str(uuid4())
+        self._session: aiohttp.ClientSession | None = None
         # Set while a login is waiting for its verification code.
         self._client: SimyoClient | None = None
         self._data: dict[str, Any] = {}
 
     def _create_client(self, phone_number: str, password: str) -> SimyoClient:
-        session = async_get_clientsession(self.hass)
-        return SimyoClient(session, phone_number, password, self._device_id)
+        if self._session is None:
+            # A session of our own, without cookies; see async_setup_entry.
+            self._session = async_create_clientsession(
+                self.hass, cookie_jar=aiohttp.DummyCookieJar()
+            )
+        return SimyoClient(self._session, phone_number, password, self._device_id)
 
     async def _login(
         self, data: dict[str, Any]
