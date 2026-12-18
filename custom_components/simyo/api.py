@@ -85,13 +85,14 @@ class SimyoClient:
                 json=payload,
                 headers=self._headers(with_session=False),
                 timeout=REQUEST_TIMEOUT,
+                allow_redirects=False,
             ) as resp:
                 if resp.status == 401 or resp.status == 403:
                     raise SimyoAuthError(await self._auth_error_message(resp))
                 if resp.status == 426:
                     raise SimyoClientOutdatedError("Login requires a newer client")
                 data = await _read_json(resp, "Login")
-                if resp.status >= 400:
+                if resp.status >= 300:
                     raise SimyoApiError(
                         f"Login failed ({resp.status}): {data}"
                     )
@@ -138,22 +139,28 @@ class SimyoClient:
         url = f"{API_BASE}/{path}"
         try:
             async with self._session.get(
-                url, headers=self._headers(), timeout=REQUEST_TIMEOUT
+                url,
+                headers=self._headers(),
+                timeout=REQUEST_TIMEOUT,
+                allow_redirects=False,
             ) as resp:
                 if resp.status == 401:
                     self._session_token = None
                     await self.login()
                     async with self._session.get(
-                        url, headers=self._headers(), timeout=REQUEST_TIMEOUT
+                        url,
+                        headers=self._headers(),
+                        timeout=REQUEST_TIMEOUT,
+                        allow_redirects=False,
                     ) as retry:
                         data = await _read_json(retry, f"GET {path}")
-                        if retry.status >= 400:
+                        if retry.status >= 300:
                             raise SimyoApiError(
                                 f"GET {path} failed ({retry.status}): {data}"
                             )
                         return data
                 data = await _read_json(resp, f"GET {path}")
-                if resp.status >= 400:
+                if resp.status >= 300:
                     raise SimyoApiError(f"GET {path} failed ({resp.status}): {data}")
                 return data
         except TimeoutError as err:

@@ -128,3 +128,36 @@ class LoginErrorClassTests(ClientTestCase):
         self.assertEqual(
             "Login response missing session token: {'result': {}}", str(cm.exception)
         )
+
+
+class RedirectTests(ClientTestCase):
+    def redirect(self) -> web.Response:
+        return web.json_response({}, status=302, headers={"Location": "/elsewhere"})
+
+    async def test_login(self) -> None:
+        self.answers = [self.redirect(), web.json_response({"sessionToken": "token"})]
+        with self.assertRaises(api.SimyoApiError) as cm:
+            await self.client.login()
+        self.assertEqual("Login failed (302): {}", str(cm.exception))
+        self.assertEqual(1, len(self.answers))
+
+    async def test_get(self) -> None:
+        self.client._session_token = "token"
+        self.answers = [self.redirect(), web.json_response({"balance": 7.5})]
+        with self.assertRaises(api.SimyoApiError) as cm:
+            await self.client.get_balance()
+        self.assertEqual("GET balance failed (302): {}", str(cm.exception))
+        self.assertEqual(1, len(self.answers))
+
+    async def test_get_after_relogin(self) -> None:
+        self.client._session_token = "expired"
+        self.answers = [
+            web.json_response({}, status=401),
+            web.json_response({"sessionToken": "new"}),
+            self.redirect(),
+            web.json_response({"balance": 7.5}),
+        ]
+        with self.assertRaises(api.SimyoApiError) as cm:
+            await self.client.get_balance()
+        self.assertEqual("GET balance failed (302): {}", str(cm.exception))
+        self.assertEqual(1, len(self.answers))
