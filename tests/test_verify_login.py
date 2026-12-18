@@ -6,6 +6,7 @@ import json
 import stat
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 
 from aiohttp import web
@@ -89,6 +90,15 @@ class SensorValuesTests(unittest.TestCase):
                 "data_remaining": 900,
                 "voice_used": None,
                 "out_of_bundle_costs": None,
+                "data_total": 1000,
+                "data_bundle_end": datetime(2027, 1, 1, tzinfo=UTC),
+                "data_out_of_bundle": None,
+                "voice_out_of_bundle": None,
+                "unread_activities": None,
+                "open_reminders": None,
+                "data_updated": datetime(2026, 12, 18, 1, tzinfo=UTC),
+                "voice_updated": None,
+                "data_bundle_auto_extend": True,
             },
             sensor_values(
                 {
@@ -99,6 +109,9 @@ class SensorValuesTests(unittest.TestCase):
                                 "used": "100",
                                 "total": "1000",
                                 "isInfiniteBundle": False,
+                                "autoExtend": True,
+                                "updatedAt": "2026-12-18T01:00:00+00:00",
+                                "endDate": "2027-01-01T00:00:00+00:00",
                             },
                         }
                     },

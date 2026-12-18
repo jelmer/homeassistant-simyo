@@ -38,12 +38,23 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "data_bundle_auto_extend": { "name": "Data bundle auto-extend" }
+    },
     "sensor": {
       "balance": { "name": "Balance" },
       "data_used": { "name": "Data used" },
       "data_remaining": { "name": "Data remaining" },
       "voice_used": { "name": "Voice used" },
-      "out_of_bundle_costs": { "name": "Out-of-bundle costs" }
+      "out_of_bundle_costs": { "name": "Out-of-bundle costs" },
+      "data_total": { "name": "Data bundle size" },
+      "data_bundle_end": { "name": "Data bundle end" },
+      "data_out_of_bundle": { "name": "Out-of-bundle data" },
+      "voice_out_of_bundle": { "name": "Out-of-bundle voice" },
+      "unread_activities": { "name": "Unread activities" },
+      "open_reminders": { "name": "Open reminders" },
+      "data_updated": { "name": "Data usage updated" },
+      "voice_updated": { "name": "Voice usage updated" }
     }
   }
 }

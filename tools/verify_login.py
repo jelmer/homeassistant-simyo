@@ -37,6 +37,7 @@ from custom_components.simyo.api import (
     SimyoClient,
     SimyoMfaRequiredError,
 )
+from custom_components.simyo.binary_sensor import BINARY_SENSORS
 from custom_components.simyo.sensor import SENSORS, SIMYO_TIMEZONE
 
 
@@ -91,10 +92,17 @@ async def fetch_with_session_only(
 
 
 def sensor_values(data: dict[str, Any]) -> dict[str, Any]:
-    """Return what each sensor would report for ``data`` right now."""
+    """Return what each sensor and binary sensor would report for ``data`` now."""
     today = datetime.now(SIMYO_TIMEZONE).date()
     return {
-        description.key: description.value_fn(data, today) for description in SENSORS
+        **{
+            description.key: description.value_fn(data, today)
+            for description in SENSORS
+        },
+        **{
+            description.key: description.value_fn(data)
+            for description in BINARY_SENSORS
+        },
     }
 
 
