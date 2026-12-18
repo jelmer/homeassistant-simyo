@@ -161,3 +161,24 @@ class RedirectTests(ClientTestCase):
             await self.client.get_balance()
         self.assertEqual("GET balance failed (302): {}", str(cm.exception))
         self.assertEqual(1, len(self.answers))
+
+
+class ReloginTests(ClientTestCase):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.client._session_token = "expired"
+
+    async def check_relogin(self, status: int) -> None:
+        self.answers = [
+            web.json_response({}, status=status),
+            web.json_response({"sessionToken": "new"}),
+            web.json_response({"balance": 7.5}),
+        ]
+        self.assertEqual({"balance": 7.5}, await self.client.get_balance())
+        self.assertEqual("new", self.client._session_token)
+
+    async def test_unauthorized(self) -> None:
+        await self.check_relogin(401)
+
+    async def test_forbidden(self) -> None:
+        await self.check_relogin(403)

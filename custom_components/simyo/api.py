@@ -144,7 +144,7 @@ class SimyoClient:
                 timeout=REQUEST_TIMEOUT,
                 allow_redirects=False,
             ) as resp:
-                if resp.status == 401:
+                if resp.status == 401 or resp.status == 403:
                     self._session_token = None
                     await self.login()
                     async with self._session.get(
