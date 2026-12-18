@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import Any
 from uuid import uuid4
@@ -37,6 +38,8 @@ STEP_USER_SCHEMA = vol.Schema(
     }
 )
 STEP_MFA_SCHEMA = vol.Schema({vol.Required(CONF_VERIFICATION_CODE): str})
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _error_key(err: SimyoApiError) -> str:
@@ -82,6 +85,7 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
         except SimyoAuthError:
             return None, {"base": "invalid_auth"}
         except SimyoApiError as err:
+            _LOGGER.warning("Simyo login failed: %s", err)
             return None, {"base": _error_key(err)}
         return self._finish(client, data), {}
 
@@ -138,6 +142,7 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._client = None
                 return self.async_abort(reason="mfa_expired")
             except SimyoApiError as err:
+                _LOGGER.warning("Simyo verification failed: %s", err)
                 errors["base"] = _error_key(err)
             else:
                 client, self._client = self._client, None
