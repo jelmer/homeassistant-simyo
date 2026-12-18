@@ -37,7 +37,7 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            phone_number = user_input[CONF_PHONE_NUMBER]
+            phone_number = user_input[CONF_PHONE_NUMBER].strip()
             await self.async_set_unique_id(phone_number)
             self._abort_if_unique_id_configured()
             try:
@@ -48,7 +48,8 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             else:
                 return self.async_create_entry(
-                    title=f"Simyo {phone_number}", data=user_input
+                    title=f"Simyo {phone_number}",
+                    data={**user_input, CONF_PHONE_NUMBER: phone_number},
                 )
 
         return self.async_show_form(
