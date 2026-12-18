@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from uuid import uuid4
 
 import voluptuous as vol
 
@@ -18,7 +19,7 @@ from .api import (
     SimyoClientOutdatedError,
     SimyoUnexpectedResponseError,
 )
-from .const import CONF_PHONE_NUMBER, DOMAIN
+from .const import CONF_DEVICE_ID, CONF_PHONE_NUMBER, DOMAIN
 
 STEP_USER_SCHEMA = vol.Schema(
     {
@@ -33,10 +34,16 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
-    async def _validate(self, phone_number: str, password: str) -> None:
+    def __init__(self) -> None:
+        super().__init__()
+        self._device_id = str(uuid4())
+
+    def _create_client(self, phone_number: str, password: str) -> SimyoClient:
         session = async_get_clientsession(self.hass)
-        client = SimyoClient(session, phone_number, password)
-        await client.login()
+        return SimyoClient(session, phone_number, password, self._device_id)
+
+    async def _validate(self, phone_number: str, password: str) -> None:
+        await self._create_client(phone_number, password).login()
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -59,7 +66,11 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
             else:
                 return self.async_create_entry(
                     title=f"Simyo {phone_number}",
-                    data={**user_input, CONF_PHONE_NUMBER: phone_number},
+                    data={
+                        **user_input,
+                        CONF_PHONE_NUMBER: phone_number,
+                        CONF_DEVICE_ID: self._device_id,
+                    },
                 )
 
         return self.async_show_form(
@@ -77,6 +88,7 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         entry = self._get_reauth_entry()
         phone_number = entry.data[CONF_PHONE_NUMBER]
+        self._device_id = entry.data.get(CONF_DEVICE_ID, self._device_id)
         if user_input is not None:
             try:
                 await self._validate(phone_number, user_input[CONF_PASSWORD])
@@ -90,7 +102,12 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "cannot_connect"
             else:
                 return self.async_update_reload_and_abort(
-                    entry, data={**entry.data, CONF_PASSWORD: user_input[CONF_PASSWORD]}
+                    entry,
+                    data={
+                        **entry.data,
+                        CONF_PASSWORD: user_input[CONF_PASSWORD],
+                        CONF_DEVICE_ID: self._device_id,
+                    },
                 )
 
         return self.async_show_form(

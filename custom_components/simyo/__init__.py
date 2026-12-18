@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
@@ -9,10 +11,26 @@ from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import SimyoApiError, SimyoAuthError, SimyoClient
-from .const import CONF_PHONE_NUMBER, DOMAIN
+from .const import CONF_DEVICE_ID, CONF_PHONE_NUMBER, DOMAIN
 from .coordinator import SimyoCoordinator
 
 PLATFORMS: list[Platform] = [Platform.SENSOR]
+
+
+def ensure_device_id(hass: HomeAssistant, entry: ConfigEntry) -> str:
+    """Return the entry's device id, creating one for entries that predate it.
+
+    Simyo remembers a device after two-factor verification, so the id has to
+    stay the same across restarts.
+    """
+    try:
+        return entry.data[CONF_DEVICE_ID]
+    except KeyError:
+        device_id = str(uuid4())
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_DEVICE_ID: device_id}
+    )
+    return device_id
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -22,6 +40,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         session,
         entry.data[CONF_PHONE_NUMBER],
         entry.data[CONF_PASSWORD],
+        ensure_device_id(hass, entry),
     )
     try:
         await client.login()
