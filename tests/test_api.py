@@ -483,3 +483,40 @@ class RedirectTests(ClientTestCase):
             await self.client.get_balance()
         self.assertEqual("GET v1/overview/prepaid failed (302)", str(cm.exception))
         self.assertEqual(1, len(self.answers))
+
+
+class RateLimitTests(ClientTestCase):
+    def rate_limited(self) -> web.Response:
+        return web.Response(status=429, text="Too many requests")
+
+    async def test_login(self) -> None:
+        self.answers = [self.rate_limited()]
+        with self.assertRaises(api.SimyoRateLimitError) as cm:
+            await self.client.login()
+        self.assertEqual("Login rate limited", str(cm.exception))
+
+    async def test_get(self) -> None:
+        self.client._session_token = "token"
+        self.answers = [self.rate_limited()]
+        with self.assertRaises(api.SimyoRateLimitError) as cm:
+            await self.client.get_balance()
+        self.assertEqual("GET v1/overview/prepaid rate limited", str(cm.exception))
+
+    async def test_get_after_relogin(self) -> None:
+        self.client._session_token = "expired"
+        self.answers = [
+            web.json_response({}, status=401),
+            web.json_response({"sessionToken": "new"}),
+            self.rate_limited(),
+        ]
+        with self.assertRaises(api.SimyoRateLimitError) as cm:
+            await self.client.get_balance()
+        self.assertEqual("GET v1/overview/prepaid rate limited", str(cm.exception))
+
+    async def test_fetch_all_stops_at_the_balance(self) -> None:
+        self.client._session_token = "token"
+        self.answers = [self.rate_limited()]
+        with self.assertRaises(api.SimyoRateLimitError) as cm:
+            await self.client.fetch_all()
+        self.assertEqual("GET v1/overview/prepaid rate limited", str(cm.exception))
+        self.assertEqual(1, len(self.requests))

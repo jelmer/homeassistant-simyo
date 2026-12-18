@@ -54,6 +54,10 @@ class SimyoUnexpectedResponseError(SimyoApiError):
     """Raised when a response is not in the shape we know how to read."""
 
 
+class SimyoRateLimitError(SimyoApiError):
+    """Raised when Simyo answers with HTTP 429."""
+
+
 def _parse_json(body: bytes, action: str, status: int) -> Any:
     if not body.strip():
         return None
@@ -145,6 +149,8 @@ class SimyoClient:
                 timeout=REQUEST_TIMEOUT,
                 allow_redirects=False,
             ) as resp:
+                if resp.status == 429:
+                    raise SimyoRateLimitError(f"{action} rate limited")
                 return resp.status, await resp.read()
         except TimeoutError as err:
             raise SimyoApiError(f"{action} timed out") from err
@@ -241,7 +247,7 @@ class SimyoClient:
         """
         try:
             balance = await self.get_balance()
-        except SimyoAuthError:
+        except (SimyoAuthError, SimyoRateLimitError):
             raise
         except SimyoApiError as err:
             _LOGGER.log(

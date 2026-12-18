@@ -13,6 +13,7 @@ from custom_components.simyo.api import (
     SimyoApiError,
     SimyoAuthError,
     SimyoClientOutdatedError,
+    SimyoRateLimitError,
     SimyoUnexpectedResponseError,
 )
 from custom_components.simyo.config_flow import SimyoConfigFlow
@@ -83,6 +84,12 @@ class UserStepTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             {"base": "unexpected_response"},
             await self.login_error(SimyoUnexpectedResponseError("garbage")),
+        )
+
+    async def test_rate_limited(self) -> None:
+        self.assertEqual(
+            {"base": "rate_limited"},
+            await self.login_error(SimyoRateLimitError("slow down")),
         )
 
     async def test_phone_number_is_stripped(self) -> None:
