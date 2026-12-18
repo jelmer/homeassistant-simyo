@@ -15,17 +15,26 @@
         "data": {
           "password": "Password"
         }
+      },
+      "mfa": {
+        "title": "Verify Simyo login",
+        "description": "Enter the six-digit code Simyo sent you by SMS or email.",
+        "data": {
+          "verification_code": "Verification code"
+        }
       }
     },
     "error": {
       "invalid_auth": "Invalid phone number or password.",
       "cannot_connect": "Failed to connect to Simyo.",
+      "invalid_code": "The verification code is not valid. Check the latest code and try again.",
       "client_update_required": "Simyo no longer accepts the app version this integration reports. Update the integration.",
       "unexpected_response": "Simyo returned a response this integration does not understand. Check the logs for details.",
       "rate_limited": "Simyo is temporarily limiting login attempts. Wait a while before trying again."
     },
     "abort": {
-      "already_configured": "This phone number is already configured."
+      "already_configured": "This phone number is already configured.",
+      "mfa_expired": "The verification session has expired. Start again to get a new code."
     }
   },
   "entity": {

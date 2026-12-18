@@ -7,8 +7,7 @@ from typing import Any
 from uuid import uuid4
 
 import voluptuous as vol
-
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -17,10 +16,17 @@ from .api import (
     SimyoAuthError,
     SimyoClient,
     SimyoClientOutdatedError,
+    SimyoInvalidCodeError,
+    SimyoMfaRequiredError,
     SimyoRateLimitError,
     SimyoUnexpectedResponseError,
 )
-from .const import CONF_DEVICE_ID, CONF_PHONE_NUMBER, DOMAIN
+from .const import (
+    CONF_DEVICE_ID,
+    CONF_PHONE_NUMBER,
+    CONF_VERIFICATION_CODE,
+    DOMAIN,
+)
 
 STEP_USER_SCHEMA = vol.Schema(
     {
@@ -28,6 +34,17 @@ STEP_USER_SCHEMA = vol.Schema(
         vol.Required(CONF_PASSWORD): str,
     }
 )
+STEP_MFA_SCHEMA = vol.Schema({vol.Required(CONF_VERIFICATION_CODE): str})
+
+
+def _error_key(err: SimyoApiError) -> str:
+    if isinstance(err, SimyoClientOutdatedError):
+        return "client_update_required"
+    if isinstance(err, SimyoUnexpectedResponseError):
+        return "unexpected_response"
+    if isinstance(err, SimyoRateLimitError):
+        return "rate_limited"
+    return "cannot_connect"
 
 
 class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -38,13 +55,42 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         super().__init__()
         self._device_id = str(uuid4())
+        # Set while a login is waiting for its verification code.
+        self._client: SimyoClient | None = None
+        self._data: dict[str, Any] = {}
 
     def _create_client(self, phone_number: str, password: str) -> SimyoClient:
         session = async_get_clientsession(self.hass)
         return SimyoClient(session, phone_number, password, self._device_id)
 
-    async def _validate(self, phone_number: str, password: str) -> None:
-        await self._create_client(phone_number, password).login()
+    async def _login(
+        self, data: dict[str, Any]
+    ) -> tuple[ConfigFlowResult | None, dict[str, str]]:
+        """Log in with the credentials in ``data``, which becomes the entry data.
+
+        Returns the next step, or None and the errors to show on the form.
+        """
+        client = self._create_client(data[CONF_PHONE_NUMBER], data[CONF_PASSWORD])
+        try:
+            await client.login()
+        except SimyoMfaRequiredError:
+            self._client = client
+            self._data = data
+            return await self.async_step_mfa(), {}
+        except SimyoAuthError:
+            return None, {"base": "invalid_auth"}
+        except SimyoApiError as err:
+            return None, {"base": _error_key(err)}
+        return self._finish(data), {}
+
+    def _finish(self, data: dict[str, Any]) -> ConfigFlowResult:
+        if self.source == SOURCE_REAUTH:
+            return self.async_update_reload_and_abort(
+                self._get_reauth_entry(), data=data
+            )
+        return self.async_create_entry(
+            title=f"Simyo {data[CONF_PHONE_NUMBER]}", data=data
+        )
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -54,34 +100,48 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
             phone_number = user_input[CONF_PHONE_NUMBER].strip()
             await self.async_set_unique_id(phone_number)
             self._abort_if_unique_id_configured()
-            try:
-                await self._validate(phone_number, user_input[CONF_PASSWORD])
-            except SimyoAuthError:
-                errors["base"] = "invalid_auth"
-            except SimyoClientOutdatedError:
-                errors["base"] = "client_update_required"
-            except SimyoUnexpectedResponseError:
-                errors["base"] = "unexpected_response"
-            except SimyoRateLimitError:
-                errors["base"] = "rate_limited"
-            except SimyoApiError:
-                errors["base"] = "cannot_connect"
-            else:
-                return self.async_create_entry(
-                    title=f"Simyo {phone_number}",
-                    data={
-                        **user_input,
-                        CONF_PHONE_NUMBER: phone_number,
-                        CONF_DEVICE_ID: self._device_id,
-                    },
-                )
+            result, errors = await self._login(
+                {
+                    **user_input,
+                    CONF_PHONE_NUMBER: phone_number,
+                    CONF_DEVICE_ID: self._device_id,
+                }
+            )
+            if result is not None:
+                return result
 
         return self.async_show_form(
             step_id="user", data_schema=STEP_USER_SCHEMA, errors=errors
         )
 
+    async def async_step_mfa(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if self._client is None:
+            return self.async_abort(reason="mfa_expired")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                await self._client.verify_code(
+                    user_input[CONF_VERIFICATION_CODE].strip()
+                )
+            except SimyoInvalidCodeError:
+                errors["base"] = "invalid_code"
+            except SimyoAuthError:
+                self._client = None
+                return self.async_abort(reason="mfa_expired")
+            except SimyoApiError as err:
+                errors["base"] = _error_key(err)
+            else:
+                self._client = None
+                return self._finish(self._data)
+
+        return self.async_show_form(
+            step_id="mfa", data_schema=STEP_MFA_SCHEMA, errors=errors
+        )
+
     async def async_step_reauth(
-        self, entry_data: Mapping[str, Any]  # noqa: ARG002
+        self, entry_data: Mapping[str, Any]
     ) -> ConfigFlowResult:
         return await self.async_step_reauth_confirm()
 
@@ -93,27 +153,15 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
         phone_number = entry.data[CONF_PHONE_NUMBER]
         self._device_id = entry.data.get(CONF_DEVICE_ID, self._device_id)
         if user_input is not None:
-            try:
-                await self._validate(phone_number, user_input[CONF_PASSWORD])
-            except SimyoAuthError:
-                errors["base"] = "invalid_auth"
-            except SimyoClientOutdatedError:
-                errors["base"] = "client_update_required"
-            except SimyoUnexpectedResponseError:
-                errors["base"] = "unexpected_response"
-            except SimyoRateLimitError:
-                errors["base"] = "rate_limited"
-            except SimyoApiError:
-                errors["base"] = "cannot_connect"
-            else:
-                return self.async_update_reload_and_abort(
-                    entry,
-                    data={
-                        **entry.data,
-                        CONF_PASSWORD: user_input[CONF_PASSWORD],
-                        CONF_DEVICE_ID: self._device_id,
-                    },
-                )
+            result, errors = await self._login(
+                {
+                    **entry.data,
+                    CONF_PASSWORD: user_input[CONF_PASSWORD],
+                    CONF_DEVICE_ID: self._device_id,
+                }
+            )
+            if result is not None:
+                return result
 
         return self.async_show_form(
             step_id="reauth_confirm",
