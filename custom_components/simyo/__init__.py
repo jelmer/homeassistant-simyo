@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import aiohttp
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import async_create_clientsession
 
 from .api import SimyoClient
 from .const import (
@@ -40,7 +41,9 @@ def ensure_device_id(hass: HomeAssistant, entry: ConfigEntry) -> str:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Simyo from a config entry."""
-    session = async_get_clientsession(hass)
+    # A session of our own: the API authenticates by header, and the shared
+    # session would keep and replay any cookies Simyo sets.
+    session = async_create_clientsession(hass, cookie_jar=aiohttp.DummyCookieJar())
     client = SimyoClient(
         session,
         entry.data[CONF_PHONE_NUMBER],
