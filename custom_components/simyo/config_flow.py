@@ -24,6 +24,7 @@ from .api import (
 from .const import (
     CONF_DEVICE_ID,
     CONF_PHONE_NUMBER,
+    CONF_SESSION_TOKEN,
     CONF_VERIFICATION_CODE,
     DOMAIN,
 )
@@ -81,9 +82,10 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
             return None, {"base": "invalid_auth"}
         except SimyoApiError as err:
             return None, {"base": _error_key(err)}
-        return self._finish(data), {}
+        return self._finish(client, data), {}
 
-    def _finish(self, data: dict[str, Any]) -> ConfigFlowResult:
+    def _finish(self, client: SimyoClient, data: dict[str, Any]) -> ConfigFlowResult:
+        data = {**data, CONF_SESSION_TOKEN: client.session_token}
         if self.source == SOURCE_REAUTH:
             return self.async_update_reload_and_abort(
                 self._get_reauth_entry(), data=data
@@ -133,8 +135,8 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
             except SimyoApiError as err:
                 errors["base"] = _error_key(err)
             else:
-                self._client = None
-                return self._finish(self._data)
+                client, self._client = self._client, None
+                return self._finish(client, self._data)
 
         return self.async_show_form(
             step_id="mfa", data_schema=STEP_MFA_SCHEMA, errors=errors

@@ -25,6 +25,10 @@ payload, and open an issue (or patch `sensor.py`).
 4. Enter your Simyo phone number (e.g. `0612345678`) and your Mijn Simyo password.
 5. If two-factor authentication is enabled for your account, enter the code Simyo sends you.
 
+The session is stored with the integration's configuration, so restarting
+Home Assistant does not need a new code. Treat backups of your configuration
+as confidential: they hold your password and that session.
+
 ## Sensors
 
 | Sensor | Source endpoint |

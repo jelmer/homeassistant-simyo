@@ -118,12 +118,13 @@ class SimyoClient:
         phone_number: str,
         password: str,
         device_id: str,
+        session_token: str | None = None,
     ) -> None:
         self._session = session
         self._phone_number = phone_number
         self._password = password
         self._device_id = device_id
-        self._session_token: str | None = None
+        self._session_token = session_token
         self._challenge_token: str | None = None
         self._balance_failed = False
 
@@ -134,6 +135,15 @@ class SimyoClient:
     @property
     def device_id(self) -> str:
         return self._device_id
+
+    @property
+    def session_token(self) -> str | None:
+        """The token of the verified session, if there is one.
+
+        Worth keeping across restarts: a new login may need a new
+        verification code.
+        """
+        return self._session_token
 
     def _headers(self, token: str | None) -> dict[str, str]:
         headers = {
@@ -287,7 +297,20 @@ class SimyoClient:
         if status >= 300 or _error(data) is not None:
             _LOGGER.debug("%s failed (%s): %s", action, status, data)
             raise SimyoApiError(f"{action} failed ({status})")
+        self._adopt_replacement_token(data)
         return data
+
+    def _adopt_replacement_token(self, data: Any) -> None:
+        """Switch to the session token a data response hands out, if any."""
+        result = _result(data)
+        if not isinstance(result, dict):
+            return
+        token = result.get("sessionToken")
+        if not isinstance(token, str) or not token:
+            return
+        if result.get("mfaStatus") not in _MFA_VERIFIED:
+            return
+        self._session_token = token
 
     async def _fetch_once(
         self, method: str, path: str, action: str, payload: Any

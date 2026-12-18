@@ -35,6 +35,7 @@ from custom_components.simyo.config_flow import SimyoConfigFlow
 from custom_components.simyo.const import (
     CONF_DEVICE_ID,
     CONF_PHONE_NUMBER,
+    CONF_SESSION_TOKEN,
     CONF_VERIFICATION_CODE,
     DOMAIN,
 )
@@ -63,12 +64,14 @@ class ScriptedClient(SimyoClient):
     async def login(self) -> None:
         if self.login_error is not None:
             raise self.login_error
+        self._session_token = "session"
 
     async def verify_code(self, code: str) -> None:
         self.codes.append(code)
         error = self.verify_errors.pop(0)
         if error is not None:
             raise error
+        self._session_token = "verified"
 
 
 class ScriptedFlow(SimyoConfigFlow):
@@ -179,6 +182,7 @@ class UserStepTests(FlowTestCase):
                 CONF_PHONE_NUMBER: "0612345678",
                 CONF_PASSWORD: "secret",
                 CONF_DEVICE_ID: flow._device_id,
+                CONF_SESSION_TOKEN: "session",
             },
             result["data"],
         )
@@ -212,6 +216,7 @@ class MfaStepTests(FlowTestCase):
                 CONF_PHONE_NUMBER: "0612345678",
                 CONF_PASSWORD: "secret",
                 CONF_DEVICE_ID: flow._device_id,
+                CONF_SESSION_TOKEN: "verified",
             },
             result["data"],
         )
@@ -269,6 +274,7 @@ class ReauthTests(FlowTestCase):
                 CONF_PHONE_NUMBER: "0612345678",
                 CONF_PASSWORD: "old",
                 CONF_DEVICE_ID: "device",
+                CONF_SESSION_TOKEN: "expired",
             },
             discovery_keys=MappingProxyType({}),
             domain=DOMAIN,
@@ -319,6 +325,7 @@ class ReauthTests(FlowTestCase):
                 CONF_PHONE_NUMBER: "0612345678",
                 CONF_PASSWORD: "new",
                 CONF_DEVICE_ID: "device",
+                CONF_SESSION_TOKEN: "session",
             },
             dict(self.entry.data),
         )
@@ -331,7 +338,9 @@ class ReauthTests(FlowTestCase):
         self.assertEqual(FlowResultType.FORM, result["type"])
         self.assertEqual("mfa", result["step_id"])
         self.assertEqual("old", self.entry.data[CONF_PASSWORD])
+        self.assertEqual("expired", self.entry.data[CONF_SESSION_TOKEN])
         result = await flow.async_step_mfa({CONF_VERIFICATION_CODE: "123456"})
         self.assertEqual(FlowResultType.ABORT, result["type"])
         self.assertEqual("reauth_successful", result["reason"])
         self.assertEqual("new", self.entry.data[CONF_PASSWORD])
+        self.assertEqual("verified", self.entry.data[CONF_SESSION_TOKEN])

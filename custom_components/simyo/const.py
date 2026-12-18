@@ -6,6 +6,7 @@ DOMAIN = "simyo"
 
 CONF_PHONE_NUMBER = "phone_number"
 CONF_DEVICE_ID = "device_id"
+CONF_SESSION_TOKEN = "session_token"
 CONF_VERIFICATION_CODE = "verification_code"
 
 DEFAULT_SCAN_INTERVAL = timedelta(hours=5)
