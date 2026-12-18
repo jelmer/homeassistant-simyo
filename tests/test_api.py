@@ -661,3 +661,59 @@ class MfaTests(ClientTestCase):
         self.assertEqual("Verification rate limited", str(cm.exception))
         await self.client.verify_code("123456")
         self.assertEqual("verified", self.client._session_token)
+
+
+class SessionTokenTests(ClientTestCase):
+    async def test_restored_session_is_used_without_login(self) -> None:
+        client = api.SimyoClient(
+            self.session, "0600000000", "secret", "device", "restored"
+        )
+        self.answers = [web.json_response({"balance": 7.5})]
+        await client.get_balance()
+        self.assertEqual(
+            [Request("GET", "/v1/overview/prepaid", "restored", None)], self.requests
+        )
+        self.assertEqual("restored", client.session_token)
+
+    async def test_none_before_login(self) -> None:
+        self.assertIsNone(self.client.session_token)
+
+    async def test_none_while_a_code_is_pending(self) -> None:
+        self.answers = [
+            web.json_response(
+                {"sessionToken": "challenge", "mfaStatus": "PENDING_VERIFICATION"}
+            )
+        ]
+        with self.assertRaises(api.SimyoMfaRequiredError):
+            await self.client.login()
+        self.assertIsNone(self.client.session_token)
+
+    async def test_replacement_from_data_response(self) -> None:
+        self.client._session_token = "old"
+        self.answers = [
+            web.json_response({"result": {"balance": 7.5, "sessionToken": "new"}}),
+            web.json_response({}),
+        ]
+        await self.client.fetch_all()
+        self.assertEqual("new", self.client.session_token)
+        self.assertEqual(["old", "new"], [r.session_token for r in self.requests])
+
+    async def test_unverified_replacement_is_ignored(self) -> None:
+        self.client._session_token = "old"
+        self.answers = [
+            web.json_response(
+                {"sessionToken": "new", "mfaStatus": "PENDING_VERIFICATION"}
+            )
+        ]
+        await self.client.get_balance()
+        self.assertEqual("old", self.client.session_token)
+
+    async def test_rejected_session_is_forgotten(self) -> None:
+        self.client._session_token = "expired"
+        self.answers = [
+            web.json_response({}, status=401),
+            web.json_response({"message": "Wrong password"}, status=401),
+        ]
+        with self.assertRaises(api.SimyoAuthError):
+            await self.client.get_balance()
+        self.assertIsNone(self.client.session_token)

@@ -4,17 +4,16 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from types import MappingProxyType
 
 import aiohttp
-from homeassistant.config_entries import SOURCE_USER, ConfigEntry
+from homeassistant.config_entries import ConfigEntries
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import frame
 
 from custom_components.simyo.api import SimyoClient
-from custom_components.simyo.const import DOMAIN
 from custom_components.simyo.coordinator import SimyoCoordinator
 from custom_components.simyo.sensor import SENSORS, SimyoSensor
+
+from .common import add_entry
 
 
 class SensorTests(unittest.IsolatedAsyncioTestCase):
@@ -22,23 +21,12 @@ class SensorTests(unittest.IsolatedAsyncioTestCase):
         config_dir = tempfile.TemporaryDirectory()
         self.addCleanup(config_dir.cleanup)
         hass = HomeAssistant(config_dir.name)
-        frame.async_setup(hass)
+        hass.config_entries = ConfigEntries(hass, {})
         session = aiohttp.ClientSession()
         self.addAsyncCleanup(session.close)
+        self.entry = add_entry(hass, {})
         self.coordinator = SimyoCoordinator(
-            hass, SimyoClient(session, "0600000000", "secret", "device")
-        )
-        self.entry = ConfigEntry(
-            data={},
-            discovery_keys=MappingProxyType({}),
-            domain=DOMAIN,
-            minor_version=1,
-            options={},
-            source=SOURCE_USER,
-            subentries_data=None,
-            title="Simyo 0600000000",
-            unique_id="0600000000",
-            version=1,
+            hass, SimyoClient(session, "0600000000", "secret", "device"), self.entry
         )
 
     def sensor(self, key: str) -> SimyoSensor:
