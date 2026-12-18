@@ -51,6 +51,18 @@ The raw payloads are not published as sensor attributes, since attributes are
 recorded in the history database and visible to every user of the Home
 Assistant instance. They are written to the log at debug level instead.
 
+## Checking against a real account
+
+The tests run against a local stand-in for the Simyo API. To check the login
+against your own account, run this from a checkout, in a terminal:
+
+    python3 -m tools.verify_login
+
+It logs in, asks for the verification code if Simyo sends one, fetches the
+balance and usage, and shows what each sensor would report. `--show-data`
+also prints the raw payloads, and `--session-file` keeps the session between
+runs so that not every run needs a new code.
+
 ## Polling
 
 The integration polls every 5 hours. There is no way to push from Simyo.
