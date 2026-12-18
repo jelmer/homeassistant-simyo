@@ -4,6 +4,7 @@
   "codeowners": ["@jelmer"],
   "config_flow": true,
   "documentation": "https://github.com/jelmer/homeassistant-simyo",
+  "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/jelmer/homeassistant-simyo/issues",
   "requirements": [],
