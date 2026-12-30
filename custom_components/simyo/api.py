@@ -43,6 +43,35 @@ _BAD_SESSION = (
 _MFA_PENDING = "PENDING_VERIFICATION"
 _MFA_VERIFIED = (None, "ACTIVE", "DISABLED_BY_CUSTOMER", "VERIFIED")
 
+_REDACTED = "**REDACTED**"
+# The payloads are undocumented, so only fields known to be harmless are logged.
+_LOGGABLE_FIELDS = frozenset(
+    {
+        "amount",
+        "balance",
+        "code",
+        "credit",
+        "currencyType",
+        "day",
+        "endDate",
+        "insideBundleValue",
+        "lastUpdatedData",
+        "lastUpdatedVoiceSms",
+        "mfaStatus",
+        "month",
+        "outsideBundleCostsInclVAT",
+        "outsideBundleValue",
+        "status",
+        "templateType",
+        "total",
+        "unReadActivitiesTotal",
+        "unitType",
+        "updatedAt",
+        "used",
+        "year",
+    }
+)
+
 
 class SimyoAuthError(Exception):
     """Raised when the credentials are rejected."""
@@ -85,6 +114,21 @@ def _parse_json(body: bytes, action: str, status: int) -> Any:
         raise SimyoUnexpectedResponseError(
             f"{action} returned invalid JSON ({status})"
         ) from err
+
+
+def redact(data: Any, field: str | None = None) -> Any:
+    """Return a copy of a payload that is safe to log.
+
+    Keeps the structure, booleans and nulls, and hides every other value
+    unless its field is known to be harmless.
+    """
+    if isinstance(data, dict):
+        return {key: redact(value, key) for key, value in data.items()}
+    if isinstance(data, list):
+        return [redact(item, field) for item in data]
+    if data is None or isinstance(data, bool) or field in _LOGGABLE_FIELDS:
+        return data
+    return _REDACTED
 
 
 def _error(data: Any) -> dict[str, Any] | None:
@@ -221,7 +265,7 @@ class SimyoClient:
         if _has_error(data, _BAD_CREDENTIALS):
             raise SimyoAuthError("Authentication failed")
         if status >= 300 or _error(data) is not None:
-            _LOGGER.debug("Login failed (%s): %s", status, data)
+            _LOGGER.debug("Login failed (%s): %s", status, redact(data))
             raise SimyoApiError(f"Login failed ({status})")
         self._accept_session(data, "Login")
 
@@ -249,7 +293,7 @@ class SimyoClient:
         if status == 400 or _error(data) is not None:
             raise SimyoInvalidCodeError("Verification code rejected")
         if status >= 300:
-            _LOGGER.debug("Verification failed (%s): %s", status, data)
+            _LOGGER.debug("Verification failed (%s): %s", status, redact(data))
             raise SimyoApiError(f"Verification failed ({status})")
         self._accept_session(data, "Verification")
 
@@ -319,7 +363,7 @@ class SimyoClient:
             await self._relogin()
             status, data = await self._fetch_once(method, path, action, payload)
         if status >= 300 or _error(data) is not None:
-            _LOGGER.debug("%s failed (%s): %s", action, status, data)
+            _LOGGER.debug("%s failed (%s): %s", action, status, redact(data))
             raise SimyoApiError(f"{action} failed ({status})")
         self._adopt_replacement_token(data)
         return data
