@@ -44,6 +44,11 @@ class SensorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(7.5, sensor.native_value)
         self.assertIsNone(sensor.extra_state_attributes)
 
+    async def test_device_name_has_no_full_phone_number(self) -> None:
+        device_info = self.sensor("balance").device_info
+        assert device_info is not None
+        self.assertEqual("Simyo 0000", device_info["name"])
+
     async def test_balance_from_credit_balance(self) -> None:
         self.coordinator.data = {
             "balance": {"creditBalance": {"amount": 0, "currencyType": "EUR"}}

@@ -111,9 +111,7 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_update_reload_and_abort(
                 self._get_reauth_entry(), data=data
             )
-        return self.async_create_entry(
-            title=f"Simyo {data[CONF_PHONE_NUMBER]}", data=data
-        )
+        return self.async_create_entry(title=client.display_name, data=data)
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None

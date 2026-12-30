@@ -15,7 +15,6 @@ from .const import (
     CONF_RELOGIN_BLOCKED,
     CONF_SESSION_TOKEN,
     DEFAULT_SCAN_INTERVAL,
-    DOMAIN,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,7 +30,7 @@ class SimyoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name=f"{DOMAIN}-{client.phone_number}",
+            name=client.display_name,
             update_interval=DEFAULT_SCAN_INTERVAL,
         )
         self.client = client

@@ -204,7 +204,7 @@ class UserStepTests(FlowTestCase):
         self.assertEqual(
             ("0612345678", "secret"), (client.phone_number, client.password)
         )
-        self.assertEqual("Simyo 0612345678", result["title"])
+        self.assertEqual("Simyo 5678", result["title"])
         self.assertEqual(
             {
                 CONF_PHONE_NUMBER: "0612345678",
@@ -239,7 +239,7 @@ class MfaStepTests(FlowTestCase):
         flow = await self.start([None])
         result = await flow.async_step_mfa({CONF_VERIFICATION_CODE: " 123456\n"})
         self.assertEqual(FlowResultType.CREATE_ENTRY, result["type"])
-        self.assertEqual("Simyo 0612345678", result["title"])
+        self.assertEqual("Simyo 5678", result["title"])
         self.assertEqual(
             {
                 CONF_PHONE_NUMBER: "0612345678",

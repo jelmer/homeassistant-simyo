@@ -180,6 +180,11 @@ class SimyoClient:
         return self._phone_number
 
     @property
+    def display_name(self) -> str:
+        """A name that tells numbers apart without giving the number away."""
+        return f"Simyo {self._phone_number[-4:]}"
+
+    @property
     def device_id(self) -> str:
         return self._device_id
 

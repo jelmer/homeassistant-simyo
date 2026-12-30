@@ -39,6 +39,15 @@ def ensure_device_id(hass: HomeAssistant, entry: ConfigEntry) -> str:
     return device_id
 
 
+def shorten_title(hass: HomeAssistant, entry: ConfigEntry, client: SimyoClient) -> None:
+    """Drop the full phone number that older versions put in the entry title.
+
+    Home Assistant includes the title in log messages.
+    """
+    if entry.title == f"Simyo {client.phone_number}":
+        hass.config_entries.async_update_entry(entry, title=client.display_name)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Simyo from a config entry."""
     # A session of our own: the API authenticates by header, and the shared
@@ -52,6 +61,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.data.get(CONF_SESSION_TOKEN),
         relogin_blocked=entry.data.get(CONF_RELOGIN_BLOCKED, False),
     )
+    shorten_title(hass, entry, client)
     # No login here: the stored session is tried first, and the first refresh
     # reports a rejected login or an unreachable API.
     coordinator = SimyoCoordinator(hass, client, entry)

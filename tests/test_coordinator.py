@@ -117,3 +117,6 @@ class SessionTokenTests(unittest.IsolatedAsyncioTestCase):
             },
             dict(self.entry.data),
         )
+
+    async def test_name_has_no_full_phone_number(self) -> None:
+        self.assertEqual("Simyo 0000", self.coordinator.name)
