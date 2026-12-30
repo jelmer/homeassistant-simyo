@@ -10,12 +10,11 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import SimyoApiError, SimyoAuthError, SimyoClient
+from .api import SimyoApiError, SimyoAuthError, SimyoClient, redact
 from .const import (
     CONF_RELOGIN_BLOCKED,
     CONF_SESSION_TOKEN,
     DEFAULT_SCAN_INTERVAL,
-    DOMAIN,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -31,7 +30,7 @@ class SimyoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hass,
             _LOGGER,
             config_entry=entry,
-            name=f"{DOMAIN}-{client.phone_number}",
+            name=client.display_name,
             update_interval=DEFAULT_SCAN_INTERVAL,
         )
         self.client = client
@@ -46,7 +45,7 @@ class SimyoCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise UpdateFailed(str(err)) from err
         finally:
             self._save_session()
-        _LOGGER.debug("Fetched %s", data)
+        _LOGGER.debug("Fetched %s", redact(data))
         return data
 
     def _save_session(self) -> None:

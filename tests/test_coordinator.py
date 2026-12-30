@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from custom_components.simyo import coordinator
 from custom_components.simyo.api import SimyoApiError, SimyoAuthError, SimyoClient
 from custom_components.simyo.const import (
     CONF_PHONE_NUMBER,
@@ -31,13 +32,14 @@ class ScriptedClient(SimyoClient):
         self.next_token: str | None = token
         self.next_relogin_blocked = False
         self.error: Exception | None = None
+        self.balance: dict[str, Any] = {"balance": 7.5}
 
     async def fetch_all(self) -> dict[str, Any]:
         self._session_token = self.next_token
         self._relogin_blocked = self.next_relogin_blocked
         if self.error is not None:
             raise self.error
-        return {"balance": {"balance": 7.5}, "usage": {}}
+        return {"balance": self.balance, "usage": {}}
 
 
 class SessionTokenTests(unittest.IsolatedAsyncioTestCase):
@@ -66,6 +68,19 @@ class SessionTokenTests(unittest.IsolatedAsyncioTestCase):
             await self.coordinator._async_update_data(),
         )
         self.assertIs(data, self.entry.data)
+
+    async def test_logged_payload_is_redacted(self) -> None:
+        self.client.balance = {"balance": 7.5, "sessionToken": "new"}
+        with self.assertLogs(coordinator._LOGGER, "DEBUG") as logs:
+            data = await self.coordinator._async_update_data()
+        self.assertEqual({"balance": self.client.balance, "usage": {}}, data)
+        redacted = {
+            "balance": {"balance": 7.5, "sessionToken": "**REDACTED**"},
+            "usage": {},
+        }
+        self.assertEqual(
+            [f"DEBUG:{coordinator.__name__}:Fetched {redacted}"], logs.output
+        )
 
     async def test_new_session_is_stored(self) -> None:
         self.client.next_token = "new"
@@ -102,3 +117,6 @@ class SessionTokenTests(unittest.IsolatedAsyncioTestCase):
             },
             dict(self.entry.data),
         )
+
+    async def test_name_has_no_full_phone_number(self) -> None:
+        self.assertEqual("Simyo 0000", self.coordinator.name)

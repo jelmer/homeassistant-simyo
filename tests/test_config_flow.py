@@ -19,6 +19,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.selector import TextSelector, TextSelectorType
 
 from custom_components.simyo import config_flow
 from custom_components.simyo.api import (
@@ -119,6 +120,13 @@ class FlowTestCase(unittest.IsolatedAsyncioTestCase):
         self.session = aiohttp.ClientSession()
         self.addAsyncCleanup(self.session.close)
 
+    def assert_password_is_masked(self, result: ConfigFlowResult) -> None:
+        schema = result["data_schema"]
+        assert schema is not None
+        selector = schema.schema[CONF_PASSWORD]
+        self.assertIsInstance(selector, TextSelector)
+        self.assertEqual(TextSelectorType.PASSWORD, selector.config["type"])
+
     def flow(
         self,
         login_error: Exception | None = None,
@@ -183,6 +191,9 @@ class UserStepTests(FlowTestCase):
             await self.login_error(SimyoRateLimitError("slow down")),
         )
 
+    async def test_password_is_masked(self) -> None:
+        self.assert_password_is_masked(await self.flow().async_step_user())
+
     async def test_phone_number_is_stripped(self) -> None:
         flow = self.flow()
         result = await flow.async_step_user(
@@ -193,7 +204,7 @@ class UserStepTests(FlowTestCase):
         self.assertEqual(
             ("0612345678", "secret"), (client.phone_number, client.password)
         )
-        self.assertEqual("Simyo 0612345678", result["title"])
+        self.assertEqual("Simyo 5678", result["title"])
         self.assertEqual(
             {
                 CONF_PHONE_NUMBER: "0612345678",
@@ -228,7 +239,7 @@ class MfaStepTests(FlowTestCase):
         flow = await self.start([None])
         result = await flow.async_step_mfa({CONF_VERIFICATION_CODE: " 123456\n"})
         self.assertEqual(FlowResultType.CREATE_ENTRY, result["type"])
-        self.assertEqual("Simyo 0612345678", result["title"])
+        self.assertEqual("Simyo 5678", result["title"])
         self.assertEqual(
             {
                 CONF_PHONE_NUMBER: "0612345678",
@@ -344,6 +355,7 @@ class ReauthTests(FlowTestCase):
             {"phone_number": "0612345678", "name": "Simyo 0612345678"},
             result["description_placeholders"],
         )
+        self.assert_password_is_masked(result)
 
     async def test_invalid_auth(self) -> None:
         flow = self.reauth_flow(SimyoAuthError("denied"))

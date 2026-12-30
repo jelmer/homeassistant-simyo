@@ -15,7 +15,8 @@ It logs in with `POST /v1/sessions`, and reads the prepaid balance from
 fields it reads were taken from the responses for one prepaid account with a
 data bundle. If a sensor stays `unknown` or fails on your account, run the
 check script below with `--show-data`, find the right field in the payload,
-and open an issue (or patch `sensor.py`).
+and open an issue (or patch `sensor.py`). Leave out tokens and personal details
+when you share a payload.
 
 ## Installation
 
@@ -71,7 +72,8 @@ sensor stays `unknown` and the other sensors keep working.
 
 The raw payloads are not published as sensor attributes, since attributes are
 recorded in the history database and visible to every user of the Home
-Assistant instance. They are written to the log at debug level instead.
+Assistant instance. They are written to the log at debug level instead, with
+every value hidden except for fields known to be harmless.
 
 ## Checking against a real account
 

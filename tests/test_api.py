@@ -317,7 +317,7 @@ class FetchAllTests(ClientTestCase):
         ]
         failure = "GET v1/overview/prepaid failed (404)"
         details = f"DEBUG:{api.__name__}:{failure}: " + str(
-            {"code": 404, "message": "Not prepaid"}
+            {"code": 404, "message": "**REDACTED**"}
         )
         message = f"Could not fetch the prepaid balance: {failure}"
         with self.assertLogs(api._LOGGER, "DEBUG") as logs:
@@ -378,6 +378,48 @@ class LoginErrorClassTests(ClientTestCase):
         self.assertEqual("Login response missing session token", str(cm.exception))
 
 
+class RedactTests(unittest.TestCase):
+    def test_known_fields_are_kept(self) -> None:
+        data = {
+            "result": {
+                "balance": 7.5,
+                "dataBundle": {"used": "500", "autoExtend": False},
+                "fixMeBarItems": [{"status": "ACTIVE"}],
+                "lastUpdatedData": None,
+            }
+        }
+        self.assertEqual(data, api.redact(data))
+
+    def test_other_fields_are_redacted(self) -> None:
+        data = {
+            "result": {
+                "sessionToken": "token",
+                "customerId": 12345,
+                "numbers": ["0600000000"],
+                "customer": {"name": "Someone", "isActive": True, "email": None},
+            }
+        }
+        self.assertEqual(
+            {
+                "result": {
+                    "sessionToken": "**REDACTED**",
+                    "customerId": "**REDACTED**",
+                    "numbers": ["**REDACTED**"],
+                    "customer": {
+                        "name": "**REDACTED**",
+                        "isActive": True,
+                        "email": None,
+                    },
+                }
+            },
+            api.redact(data),
+        )
+        self.assertEqual("token", data["result"]["sessionToken"])
+
+    def test_bare_value(self) -> None:
+        self.assertEqual("**REDACTED**", api.redact("token"))
+
+
 class ErrorMessageTests(ClientTestCase):
     def debug_log(self, message: str) -> list[str]:
         return [f"DEBUG:{api.__name__}:{message}"]
@@ -391,7 +433,23 @@ class ErrorMessageTests(ClientTestCase):
             await self.client.login()
         self.assertEqual("Login failed (500)", str(cm.exception))
         self.assertEqual(
-            self.debug_log("Login failed (500): {'phoneNumber': '0600000000'}"),
+            self.debug_log("Login failed (500): {'phoneNumber': '**REDACTED**'}"),
+            logs.output,
+        )
+
+    async def test_verification_failure(self) -> None:
+        self.client._challenge_token = "challenge"
+        self.answers = [web.json_response({"sessionToken": "token"}, status=500)]
+        with (
+            self.assertLogs(api._LOGGER, "DEBUG") as logs,
+            self.assertRaises(api.SimyoApiError) as cm,
+        ):
+            await self.client.verify_code("123456")
+        self.assertEqual("Verification failed (500)", str(cm.exception))
+        self.assertEqual(
+            self.debug_log(
+                "Verification failed (500): {'sessionToken': '**REDACTED**'}"
+            ),
             logs.output,
         )
 
@@ -421,7 +479,7 @@ class ErrorMessageTests(ClientTestCase):
         self.assertEqual("GET v1/overview/prepaid failed (500)", str(cm.exception))
         self.assertEqual(
             self.debug_log(
-                "GET v1/overview/prepaid failed (500): {'account': 'private'}"
+                "GET v1/overview/prepaid failed (500): {'account': '**REDACTED**'}"
             ),
             logs.output,
         )
@@ -441,7 +499,7 @@ class ErrorMessageTests(ClientTestCase):
         self.assertEqual("GET v1/overview/prepaid failed (500)", str(cm.exception))
         self.assertEqual(
             self.debug_log(
-                "GET v1/overview/prepaid failed (500): {'account': 'private'}"
+                "GET v1/overview/prepaid failed (500): {'account': '**REDACTED**'}"
             ),
             logs.output,
         )

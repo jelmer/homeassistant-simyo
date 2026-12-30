@@ -12,6 +12,11 @@ import voluptuous as vol
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .api import (
     SimyoApiError,
@@ -32,10 +37,11 @@ from .const import (
     DOMAIN,
 )
 
+PASSWORD_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 STEP_USER_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_PHONE_NUMBER): str,
-        vol.Required(CONF_PASSWORD): str,
+        vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
     }
 )
 STEP_MFA_SCHEMA = vol.Schema({vol.Required(CONF_VERIFICATION_CODE): str})
@@ -105,9 +111,7 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_update_reload_and_abort(
                 self._get_reauth_entry(), data=data
             )
-        return self.async_create_entry(
-            title=f"Simyo {data[CONF_PHONE_NUMBER]}", data=data
-        )
+        return self.async_create_entry(title=client.display_name, data=data)
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -183,7 +187,7 @@ class SimyoConfigFlow(ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): str}),
+            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR}),
             description_placeholders={"phone_number": phone_number},
             errors=errors,
         )
